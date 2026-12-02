@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useNavigationType, useParams } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { ConfirmProvider } from './context/ConfirmProvider'
 import { OperatorProvider, useOperator } from './context/OperatorContext'
@@ -54,6 +54,12 @@ const SettingsWorkHoursWorker = lazy(() => import('./pages/SettingsWorkHoursWork
 const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'))
 const TermsOfService = lazy(() => import('./pages/TermsOfService'))
 const CookiePolicy = lazy(() => import('./pages/CookiePolicy'))
+
+// Per un Freelance l'indirizzo di un evento (quello delle notifiche) apre la sua lista di carico nella home
+function FreelanceEventRedirect() {
+  const { id } = useParams()
+  return <Navigate to={`/?view=lists&event=${encodeURIComponent(id)}`} replace />
+}
 import TabBar from './components/TabBar'
 import { applyTheme, watchSystemTheme } from './utils/theme'
 import { useIsMobile } from './hooks/useIsMobile'
@@ -283,7 +289,8 @@ function PrivateRoutes({ toggleTheme, theme }) {
       <AnimatedPage>
         <Routes>
           <Route path="/" element={<FreelanceHome />} />
-          {/* le notifiche puntano a /events/…: per un Freelance l'unica pagina è la home */}
+          {/* le notifiche puntano a /events/…: per un Freelance aprono la lista di carico di quell'evento */}
+          <Route path="/events/:id" element={<FreelanceEventRedirect />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AnimatedPage>

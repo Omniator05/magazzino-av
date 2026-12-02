@@ -41,6 +41,16 @@ export function teamIsPro(team) {
   return false
 }
 
+// Finestra in cui il Freelance può segnare pronto/caricato: dal giorno prima dell'evento al suo ultimo giorno.
+const inMarkWindow = ev => { const t = todayStr(); return t >= addDays(ev.date, -1) && t <= lastDayOf(ev) }
+
+// È davvero assegnato a questo evento? (nella lista dell'evento o con un turno)
+async function isAssignedTo(db, teamId, uid, event, eventId) {
+  if ((event.assignedWorkers || []).includes(uid)) return true
+  const own = await db.collection('assignmentBlocks').where('teamId', '==', teamId).where('workerId', '==', uid).where('eventId', '==', eventId).limit(1).get()
+  return !own.empty
+}
+
 // Eventi (forma pubblica) e attività assegnati a `uid` da `from` in poi. Usata dalla vista del Freelance e dall'abbonamento al calendario.
 async function gather(db, teamId, uid, from) {
   // Singoli campi + filtro squadra in JS: evita un indice composito (uguaglianza + array-contains) da creare a mano.
@@ -65,6 +75,8 @@ async function gather(db, teamId, uid, from) {
       noShifts: !blocks.some(b => b.eventId === ev.id),
       // La sua risposta all'assegnazione: 'accepted' | 'declined' | null (ancora da confermare)
       response: ev.freelanceResponses?.[uid]?.status || null,
+      // Può segnare pronto/caricato: solo se ha accettato e solo dal giorno prima dell'evento fino al suo ultimo giorno (vedi markItem)
+      canMark: ev.freelanceResponses?.[uid]?.status === 'accepted' && inMarkWindow(ev),
     }))
   const tasks = blocks.filter(b => !b.eventId).map(b => ({
     id: b.id, label: b.label || '', date: b.date, startTime: b.startTime || null, endTime: b.endTime || null,
@@ -82,7 +94,10 @@ async function view(req, res, { db, teamId, uid, profile }) {
   const { events, tasks } = await gather(db, teamId, uid, addDays(todayStr(), -PAST_DAYS))
 
   res.setHeader('Cache-Control', 'no-store')
-  return res.status(200).json({ me: { name: profile.name || '' }, team: { name: team.name || '' }, today: todayStr(), events, tasks })
+  return res.status(200).json({
+    me: { name: profile.name || '' },
+    // Le categorie della squadra (nome e icona) servono alla lista di carico, che le mostra come ai magazzinieri
+    team: { name: team.name || '', categories: Array.isArray(team.categories) ? team.categories.map(c => ({ name: c.name || '', icon: c.icon || '' })) : [] }, today: todayStr(), events, tasks })
 }
 
 // ── Abbonamento al calendario ────────────────────────────────────────────────────────────────────────────────────────
@@ -146,13 +161,8 @@ async function respond(req, res, { db, teamId, uid, profile, pushToAdmins }) {
   const eventRef = db.collection('events').doc(eventId)
   const event = (await eventRef.get()).data()
   if (!event || event.teamId !== teamId) return res.status(404).json({ error: 'Evento non trovato' })
-  // Solo un evento a cui è davvero assegnato (nella lista dell'evento o con un turno)
-  let assigned = (event.assignedWorkers || []).includes(uid)
-  if (!assigned) {
-    const own = await db.collection('assignmentBlocks').where('teamId', '==', teamId).where('workerId', '==', uid).where('eventId', '==', eventId).limit(1).get()
-    assigned = !own.empty
-  }
-  if (!assigned) return res.status(403).json({ error: 'Non sei assegnato a questo evento' })
+  // Solo un evento a cui è davvero assegnato
+  if (!(await isAssignedTo(db, teamId, uid, event, eventId))) return res.status(403).json({ error: 'Non sei assegnato a questo evento' })
 
   if (event.freelanceResponses?.[uid]?.status === status) return res.status(200).json({ ok: true, unchanged: true })
 
@@ -181,6 +191,142 @@ async function respond(req, res, { db, teamId, uid, profile, pushToAdmins }) {
     })
   } catch (e) { console.warn('[freelance-respond] push:', e.message) }
   return res.status(200).json({ ok: true })
+}
+
+// ── Pronto / caricato ───────────────────────────────────────────────────────────────────────────────────────────────
+// Il Freelance spunta "pronto" e "caricato" sulla lista di carico, con le stesse regole delle spunte a mano dei magazzinieri
+// (WorkerScanner.jsx), ma più strette: solo su un evento che ha accettato, solo dal giorno prima dell'evento al suo ultimo
+// giorno, solo queste due spunte (niente rientro, niente modifiche alla lista), e non su una riga già rientrata.
+// La lista è un unico elenco dentro l'evento, che scrivono anche i magazzinieri: l'aggiornamento è una TRANSAZIONE (rilegge
+// l'evento, cambia solo quella riga), così una spunta di un altro non si perde. Chi ha spuntato finisce nel registro delle
+// attività (`itemActivity`), lo stesso che gli admin già leggono dalla lista di carico.
+
+// Giacenza di magazzino al carico/scarico di una riga — specchio di syncKitAwareInventory (src/utils/kitInventory.js).
+async function syncInventory(db, { catalogItemId, isBundle, category, qty, sign }) {
+  if (!catalogItemId) return
+  try {
+    const ref = db.collection('items').doc(catalogItemId)
+    const snap = await ref.get()
+    if (!snap.exists) return
+    const data = snap.data()
+    const rowQty = qty || 1
+    if (isBundle || category === 'Kit') {
+      for (const comp of data.components || []) {
+        try {
+          const compRef = db.collection('items').doc(comp.itemId)
+          const compSnap = await compRef.get()
+          if (!compSnap.exists) continue
+          const c = compSnap.data()
+          const maxAvail = (c.totalQty || 0) - (c.brokenQty || 0)
+          await compRef.update({ availableQty: Math.max(0, Math.min(maxAvail, (c.availableQty || 0) + sign * comp.qty * rowQty)) })
+        } catch (e) { console.warn('[freelance-item] componente:', e.message) }
+      }
+      await ref.update({ availableQty: Math.max(0, Math.min(data.totalQty || 999, (data.availableQty || 0) + sign * rowQty)) })
+      return
+    }
+    const maxAvail = (data.totalQty || 0) - (data.brokenQty || 0)
+    await ref.update({ availableQty: Math.max(0, Math.min(maxAvail, (data.availableQty || 0) + sign * rowQty)) })
+  } catch (e) { console.warn('[freelance-item] giacenza:', e.message) }
+}
+
+async function markItem(req, res, { db, teamId, uid, profile }) {
+  if (profile.role !== 'freelance') return res.status(403).json({ error: 'Solo per account Freelance' })
+  const eventId = String(req.body?.eventId || '')
+  const itemId = String(req.body?.itemId || '')
+  const field = req.body?.field
+  const value = req.body?.value
+  if (!eventId || !itemId || !['pronto', 'loaded'].includes(field) || typeof value !== 'boolean') return res.status(400).json({ error: 'Dati mancanti' })
+
+  const team = (await db.collection('teams').doc(teamId).get()).data() || {}
+  if (!teamIsPro(team)) return res.status(402).json({ error: 'Funzione non disponibile per questo piano', code: 'plan' })
+
+  const eventRef = db.collection('events').doc(eventId)
+  const event = (await eventRef.get()).data()
+  if (!event || event.teamId !== teamId) return res.status(404).json({ error: 'Evento non trovato' })
+  if (!(await isAssignedTo(db, teamId, uid, event, eventId))) return res.status(403).json({ error: 'Non sei assegnato a questo evento' })
+  if (event.freelanceResponses?.[uid]?.status !== 'accepted') return res.status(403).json({ error: 'Accetta prima l\'evento', code: 'not_accepted' })
+  if (!inMarkWindow(event)) return res.status(403).json({ error: 'Puoi segnarlo dal giorno prima dell\'evento', code: 'out_of_window' })
+
+  // Spuntare qualcosa che in magazzino non c'è (tutto fuori o rotto) lo decide un magazziniere, non il Freelance
+  const row0 = (event.items || []).find(i => i.id === itemId)
+  if (!row0) return res.status(404).json({ error: 'Oggetto non trovato' })
+  if (value && !row0.isExtra) {
+    const cat = await db.collection('items').doc(row0.itemRef || row0.id).get()
+    if (cat.exists && (cat.data().availableQty ?? cat.data().totalQty ?? 0) <= 0) {
+      return res.status(409).json({ error: 'Non disponibile in magazzino', code: 'stock' })
+    }
+  }
+
+  let outcome = null
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(eventRef)
+    const items = snap.data()?.items || []
+    const row = items.find(i => i.id === itemId)
+    if (!row) { outcome = { code: 'missing' }; return }
+    if (row.returned) { outcome = { code: 'returned' }; return }
+    if (field === 'pronto' && !value && row.loaded) { outcome = { code: 'loaded' }; return }
+    if (!!row[field] === value) { outcome = { unchanged: true, row }; return }
+    const next = field === 'pronto'
+      ? { ...row, pronto: value, ...(!value ? { scannedInstances: { ...(row.scannedInstances || {}), pronto: [] }, scannedCount: { ...(row.scannedCount || {}), pronto: 0 } } : {}) }
+      // Il carico implica pronto; togliendolo si azzerano i pezzi già scansionati per il carico (come le spunte a mano)
+      : { ...row, loaded: value, ...(value ? { pronto: true } : { scannedInstances: { ...(row.scannedInstances || {}), load: [] }, scannedCount: { ...(row.scannedCount || {}), load: 0 } }) }
+    tx.update(eventRef, { items: items.map(i => (i.id === itemId ? next : i)) })
+    outcome = { changed: true, row: next }
+  })
+  if (outcome.code === 'missing') return res.status(404).json({ error: 'Oggetto non trovato' })
+  if (outcome.code === 'returned') return res.status(409).json({ error: 'Già rientrato', code: 'returned' })
+  if (outcome.code === 'loaded') return res.status(409).json({ error: 'È già caricato', code: 'loaded' })
+  const row = outcome.row
+  if (outcome.changed) {
+    if (field === 'loaded') await syncInventory(db, { catalogItemId: row.itemRef || row.id, isBundle: row.isBundle, category: row.category, qty: row.qty, sign: value ? -1 : 1 })
+    try {
+      await db.collection('itemActivity').add({
+        teamId, eventId, eventName: event.name || '', itemId, itemName: row.name || '',
+        catalogItemId: row.isExtra ? null : (row.itemRef || row.id), listId: row.listId || 'main',
+        action: field === 'pronto' ? (value ? 'pronto' : 'unpronto') : (value ? 'loaded' : 'unloaded'),
+        userId: uid, userName: profile.name || profile.username || null,
+        createdAt: getAdmin().firestore.FieldValue.serverTimestamp(),
+      })
+    } catch (e) { console.warn('[freelance-item] registro:', e.message) }
+  }
+  return res.status(200).json({ ok: true, pronto: !!row.pronto, loaded: !!row.loaded })
+}
+
+// ── Potenza e patch DMX ─────────────────────────────────────────────────────────────────────────────────────────────
+// Il calcolo si fa sul dispositivo (utils/eventPowerPatch.js); qui si danno al Freelance, che non legge il magazzino, solo le
+// righe scelte di un SUO evento e, delle loro schede (e dei componenti dei kit), nome, watt, canali DMX e composizione.
+async function powerData(req, res, { db, teamId, uid, profile }) {
+  if (profile.role !== 'freelance') return res.status(403).json({ error: 'Solo per account Freelance' })
+  const eventId = String(req.body?.eventId || '')
+  const wanted = new Set((Array.isArray(req.body?.itemIds) ? req.body.itemIds : []).map(String))
+  if (!eventId || wanted.size === 0) return res.status(400).json({ error: 'Dati mancanti' })
+
+  const team = (await db.collection('teams').doc(teamId).get()).data() || {}
+  if (!teamIsPro(team)) return res.status(402).json({ error: 'Funzione non disponibile per questo piano', code: 'plan' })
+  const event = (await db.collection('events').doc(eventId).get()).data()
+  if (!event || event.teamId !== teamId) return res.status(404).json({ error: 'Evento non trovato' })
+  if (!(await isAssignedTo(db, teamId, uid, event, eventId))) return res.status(403).json({ error: 'Non sei assegnato a questo evento' })
+
+  const parts = list => (Array.isArray(list) ? list : []).map(c => ({ itemId: c.itemId || null, name: c.name || '', qty: c.qty || 1 }))
+  const items = (event.items || []).filter(i => wanted.has(i.id) && !i.mancante)
+    .map(i => ({ id: i.id, itemRef: i.itemRef || null, name: i.name || '', qty: i.qty || 1, components: parts(i.components) }))
+
+  const catalog = new Map()
+  const read = async ids => {
+    const missing = [...new Set(ids)].filter(id => id && !catalog.has(id))
+    if (missing.length === 0) return
+    const snaps = await db.getAll(...missing.map(id => db.collection('items').doc(id)))
+    snaps.forEach((s, n) => {
+      const d = s.exists ? s.data() : null
+      // `components` solo se ce ne sono: un elenco vuoto nasconderebbe quelli scritti sulla riga dell'evento
+      if (d && d.teamId === teamId) catalog.set(missing[n], { id: missing[n], name: d.name || '', peakPowerW: d.peakPowerW ?? null, dmxChannels: d.dmxChannels ?? null, ...(parts(d.components).length ? { components: parts(d.components) } : {}) })
+    })
+  }
+  await read(items.map(i => i.itemRef || i.id))
+  await read([...catalog.values(), ...items].flatMap(i => (i.components || []).map(c => c.itemId)))
+
+  res.setHeader('Cache-Control', 'no-store')
+  return res.status(200).json({ items, catalog: [...catalog.values()] })
 }
 
 // Email "ti hanno assegnato un evento" al Freelance (se ha un'email). La chiama, subito dopo l'assegnazione, l'admin che la
@@ -225,6 +371,8 @@ export async function handleFreelanceAction(req, res, ctx) {
   if (action === 'freelance-view') { await view(req, res, ctx); return true }
   if (action === 'freelance-feed-url') { await feedUrl(req, res, ctx); return true }
   if (action === 'freelance-respond') { await respond(req, res, ctx); return true }
+  if (action === 'freelance-item') { await markItem(req, res, ctx); return true }
+  if (action === 'freelance-power') { await powerData(req, res, ctx); return true }
   if (action === 'freelance-email-assigned') { await emailAssigned(req, res, ctx); return true }
   return false
 }

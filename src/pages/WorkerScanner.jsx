@@ -22,6 +22,7 @@ import { useConfirm } from '../context/ConfirmProvider'
 import { syncKitAwareInventory, writeOffConsumable, closeInstallationEvent, rentReadyToClose } from '../utils/kitInventory'
 import CloseInstallationModal from '../components/CloseInstallationModal'
 import { useCategories } from '../hooks/useCategories'
+import EventPowerPatch from '../components/EventPowerPatch'
 import { todayStr } from '../utils/workHours'
 
 // Sentinella solo-UI (non un vero id di lista, mai scritta su Firestore):
@@ -249,6 +250,9 @@ export default function WorkerScanner() {
   const [bulkDialog, setBulkDialog] = useState(null) // null | 'partial' | 'broken'
   const [bulkDraft, setBulkDraft] = useState({ qtys: {}, note: '' })
   const [bulkSaving, setBulkSaving] = useState(false)
+  // "Potenza e patch DMX" sulle righe selezionate: le schede del magazzino (e i componenti dei kit) si leggono al momento
+  const [powerCatalog, setPowerCatalog] = useState(null) // null = finestra chiusa
+  const [powerLoading, setPowerLoading] = useState(false)
   const [selectMenuOpen, setSelectMenuOpen] = useState(false) // elenco azioni (⋯), come in EventDetail
   const exitSelectMode = () => { setSelectMode(false); setSelectedIds(new Set()); setBulkDialog(null); setSelectMenuOpen(false) }
   const toggleSelected = itemId => setSelectedIds(prev => {
@@ -1257,6 +1261,15 @@ export default function WorkerScanner() {
 
   const dialogRows = kind => kind === 'partial' ? partialRows : kind === 'load' ? partialLoadRows : brokenRows
 
+  const openPowerPatch = async () => {
+    setPowerLoading(true)
+    try {
+      setPowerCatalog(await loadPowerCatalog(selectedRows))
+    } catch {
+      setSaveError(t('workerScanner.saveErrorMessage'))
+    } finally { setPowerLoading(false) }
+  }
+
   const openBulkDialog = kind => {
     const rows = dialogRows(kind)
     setBulkDraft({ qtys: Object.fromEntries(rows.map(r => [r.id, 1])), note: '' })
@@ -1805,6 +1818,7 @@ export default function WorkerScanner() {
               genitore. Su telefono ci sono invece le pillole in basso (portale più sotto). */}
           {selectMode && !isMobile && (() => {
             const actions = [
+              { key: 'power', label: t('powerPatch.chip'), enabled: selectedRows.length > 0 && !powerLoading, run: openPowerPatch },
               { key: 'missing', label: allSelectedMissing ? t('workerScanner.bulkNotMissing') : t('workerScanner.bulkMissing'), enabled: missingRows.length > 0, run: applyBulkMissing },
               { key: 'load', label: t('workerScanner.bulkLoadPartial'), enabled: partialLoadRows.length > 0, run: () => openBulkDialog('load') },
               { key: 'partial', label: t('workerScanner.bulkPartial'), enabled: partialRows.length > 0, run: () => openBulkDialog('partial') },
@@ -2302,6 +2316,9 @@ export default function WorkerScanner() {
               {selectMenuOpen && (
                 <div className="menu-pop" style={{ display:'flex', justifyContent:'flex-end', transformOrigin:'bottom right' }}>
                   <div style={{ display:'flex', flexDirection:'column', alignItems:'flex-end', gap:6 }}>
+                    <button type="button" disabled={selectedRows.length === 0 || powerLoading} onClick={() => pick(openPowerPatch)} style={menuRowStyle(selectedRows.length > 0)}>
+                      {t('powerPatch.chip')}
+                    </button>
                     <button type="button" disabled={missingRows.length === 0 || bulkSaving} onClick={() => pick(applyBulkMissing)} style={menuRowStyle(missingRows.length > 0)}>
                       {allSelectedMissing ? t('workerScanner.bulkNotMissing') : t('workerScanner.bulkMissing')}
                     </button>
@@ -2329,6 +2346,10 @@ export default function WorkerScanner() {
           </>
         )
       })(), document.body)}
+
+      <EventPowerPatch open={!!powerCatalog && selectedRows.length > 0} onClose={() => setPowerCatalog(null)}
+        scopeLabel={t('powerPatch.scopeSelected', { count: selectedRows.length })}
+        eventItems={selectedRows} catalog={powerCatalog || []} eventName={event?.name} />
 
       {/* Rientro parziale / rientrato rotto per più righe */}
       {bulkDialog && (() => {
@@ -2489,6 +2510,16 @@ export default function WorkerScanner() {
       )}
     </div>
   )
+}
+
+// Schede di magazzino che servono al calcolo di potenza e patch: gli oggetti delle righe e, per i kit, i loro componenti
+async function loadPowerCatalog(rows) {
+  const read = async ids => (await Promise.all(ids.map(itemId => getDoc(doc(db, 'items', itemId)))))
+    .filter(snap => snap.exists()).map(snap => ({ id: snap.id, ...snap.data() }))
+  const own = await read([...new Set(rows.filter(r => !r.isExtra).map(r => r.itemRef || r.id))])
+  const parts = [...own.flatMap(i => i.components || []), ...rows.flatMap(r => r.components || [])].map(c => c.itemId)
+  const missing = [...new Set(parts)].filter(itemId => itemId && !own.some(i => i.id === itemId))
+  return [...own, ...(await read(missing))]
 }
 
 // Riga checklist con bottoni touch-friendly e note accessibili

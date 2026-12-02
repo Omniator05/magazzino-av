@@ -713,15 +713,6 @@ button.rc-action-btn:not(:disabled):active {
   from { opacity: 0; }
   to   { opacity: 1; }
 }
-@keyframes calGridIn {
-  from { opacity: 0; transform: translateX(6px); }
-  to   { opacity: 1; transform: translateX(0); }
-}
-.cal-grid-swipe {
-  animation: calGridIn 0.2s ease;
-  touch-action: pan-y;
-}
-
 /* ── Transizione pagina ─────────────────────────────── */
 @keyframes pageEnter {
   from { opacity: 0; }

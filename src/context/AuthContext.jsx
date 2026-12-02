@@ -8,7 +8,7 @@ import i18n from '../i18n'
 import { releasePushToken } from '../utils/pushNotifications'
 import { isTeamOwner } from '../utils/teamOwner'
 
-const AuthContext = createContext(null)
+export const AuthContext = createContext(null)
 
 // Converte username → email interna fittizia usata da Firebase Auth
 export function usernameToEmail(username) {

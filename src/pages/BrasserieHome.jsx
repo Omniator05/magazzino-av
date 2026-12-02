@@ -3,7 +3,7 @@ import { db } from '../firebase'
 import { collection, query, where, orderBy, onSnapshot, doc, updateDoc } from 'firebase/firestore'
 import { useAuth } from '../context/AuthContext'
 import LogoutButton from '../components/LogoutButton'
-import { useSwipeMonth } from '../hooks/useSwipeMonth'
+import MonthPager from '../components/MonthPager'
 import { deleteStorageFile } from '../utils/brasserieStorage'
 
 // La grafica "Next" serve solo per la serata a cui è legata: passata questa
@@ -113,9 +113,7 @@ export default function BrasserieHome({ onSelectDate }) {
 
   const prevMonth = () => setView(v => v.month === 0 ? { year: v.year - 1, month: 11 } : { ...v, month: v.month - 1 })
   const nextMonth = () => setView(v => v.month === 11 ? { year: v.year + 1, month: 0 } : { ...v, month: v.month + 1 })
-  const swipeMonth = useSwipeMonth(prevMonth, nextMonth)
 
-  const cells = monthCells(view.year, view.month)
   const selectedDateObj = selectedDate ? new Date(selectedDate + 'T00:00:00') : null
   const selectedWeek = selectedDate ? weeksByDate[selectedDate] : null
   const selectedIsEventDay = selectedDate && selectedDateObj ? isEventDay(selectedDate, selectedDateObj, config) : false
@@ -201,10 +199,8 @@ export default function BrasserieHome({ onSelectDate }) {
         @keyframes bhOrb2 { 0%,100%{transform:translate(0,0) scale(1)} 50%{transform:translate(22px,-14px) scale(0.92)} }
         @keyframes bhStarTwinkle { 0%,100%{opacity:0.85;transform:scale(1)} 50%{opacity:0.15;transform:scale(0.5)} }
         @keyframes bhCloudDrift  { from{transform:translateX(0)} to{transform:translateX(130vw)} }
-        @keyframes bhGridIn { from{opacity:0;transform:translateX(6px)} to{opacity:1;transform:translateX(0)} }
         .bh-day:not(:disabled):hover { background: var(--card2) !important; }
         .bh-nav-btn:hover { opacity: 0.65; }
-        .bh-grid-anim { animation: bhGridIn 0.2s ease; touch-action: pan-y; }
 
         @media (min-width: 700px) {
           .bh-page .bh-content { max-width: 640px; margin-left: auto; margin-right: auto; }
@@ -235,7 +231,11 @@ export default function BrasserieHome({ onSelectDate }) {
         </div>
 
         {/* Griglia mese — celle compatte, un puntino colorato per il giorno evento; swipe orizzontale per cambiare mese */}
-        <div key={`${view.year}-${view.month}`} className="bh-grid bh-grid-anim" {...swipeMonth} style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4 }}>
+        <MonthPager monthKey={`${view.year}-${view.month}`} onPrev={prevMonth} onNext={nextMonth} renderPage={offset => {
+          const pageMonth = new Date(view.year, view.month + offset, 1)
+          const cells = monthCells(pageMonth.getFullYear(), pageMonth.getMonth())
+          return (
+        <div className="bh-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4 }}>
           {cells.map((cell, i) => {
             const dStr = toYMD(cell.dateObj.getFullYear(), cell.dateObj.getMonth(), cell.dateObj.getDate())
             const isToday = dStr === today
@@ -266,6 +266,8 @@ export default function BrasserieHome({ onSelectDate }) {
             )
           })}
         </div>
+          )
+        }} />
 
         {/* Legenda */}
         <div style={{ display: 'flex', gap: 14, marginTop: 12, paddingLeft: 2, flexWrap: 'wrap' }}>

@@ -1,20 +1,7 @@
-// "Aggiungi al calendario" per chi vede un evento assegnato (Freelance): abbonamento al proprio calendario Roadcase (apre l'app
-// Calendario e si aggiorna da solo), file .ics del singolo evento e link per Google Calendar. La costruzione dei file sta in
+// "Aggiungi al calendario" per chi vede un evento assegnato (Freelance): link per Google Calendar (l'abbonamento al proprio calendario Roadcase,
+// che apre l'app Calendario e si aggiorna da solo, è in utils/freelance.js). La costruzione dei file sta in
 // api/_calendarIcs.js (condivisa con il server).
-import { eventSlots, slotEnd, compact, hhmm, buildIcs } from '../../api/_calendarIcs.js'
-
-// Scarica il file .ics del singolo evento. Da una PWA su iPhone può restare nei file scaricati senza aprire Calendario: per quello c'è l'abbonamento.
-export function downloadIcs(ev, phaseName) {
-  const blob = new Blob([buildIcs(ev, phaseName)], { type: 'text/calendar;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `${String(ev.name || 'evento').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40) || 'evento'}.ics`
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 4000)
-}
+import { eventSlots, slotEnd, compact, hhmm } from '../../api/_calendarIcs.js'
 
 // Link "nuovo evento" di Google Calendar: ne supporta uno alla volta, quindi il primo turno (o l'evento intero).
 export function googleCalendarUrl(ev, phaseName = () => '') {

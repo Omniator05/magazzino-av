@@ -979,9 +979,10 @@ export default function EventDetail({ embeddedId = null, onClose = null, onOpenF
   const applyBulkStatus = async (status) => {
     if (bulkSelectedIds.size === 0) return
     const flags = BULK_STATUS_FLAGS[status]
+    // Gli Extra cambiano stato come tutte le righe: non esistono in magazzino, quindi per loro si salta solo la giacenza
     const touched = eventItems.filter(i => bulkSelectedIds.has(i.id) && !i.isExtra)
     await updateEventItems(current => current.map(i => {
-      if (!bulkSelectedIds.has(i.id) || i.isExtra) return i
+      if (!bulkSelectedIds.has(i.id)) return i
       return {
         ...i, ...flags,
         ...(!flags.loaded ? { scannedInstances: { ...(i.scannedInstances || {}), load: [] }, scannedCount: { ...(i.scannedCount || {}), load: 0 } } : {}),

@@ -21,7 +21,7 @@ export function publicEvent(ev, blocks) {
     items: (ev.items || []).filter(i => !i.mancante).map(i => ({
       id: i.id, name: i.name || '', qty: i.qty || 1, category: i.category || '',
       location: i.location || '', listId: i.listId || 'main', eventNote: i.eventNote || '',
-      pronto: !!i.pronto, loaded: !!i.loaded, returned: !!i.returned,
+      pronto: !!i.pronto, loaded: !!i.loaded, returned: !!i.returned, isExtra: !!i.isExtra,
     })),
     blocks: blocks.map(b => ({
       id: b.id, date: b.date, startTime: b.startTime || null, endTime: b.endTime || null, phase: b.phase || null,

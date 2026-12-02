@@ -1,312 +1,245 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import LogoutButton from './LogoutButton'
 import AssignedEventCard, { RESPONSE_COLOR } from './AssignedEventCard'
-import { formatDate, capitalize, monthNames, weekdayInitials } from '../utils/formatDate'
+import { FreelanceTabs } from './FreelanceLists'
+import { formatDate, capitalize, monthNames } from '../utils/formatDate'
 
-// Home del Freelance su schermi larghi: tre colonne come un'agenda da scrivania. A sinistra il mese (per saltare di
-// settimana) e il riepilogo, al centro la settimana con gli eventi sulle ore, a destra il dettaglio di ciò che si
-// seleziona (risposta, orari, note, lista di carico aperta). I dati e le azioni arrivano da FreelanceHome.
-const PX = 52 // altezza di un'ora nella griglia
-const STEP = 18 // eventi sovrapposti: ognuno parte il 18% più a destra del precedente (a cascata), non stretto in colonna
+// Home del Freelance su schermi larghi: la stessa impostazione del Calendario dell'admin. Intestazione bianca col titolo,
+// il mese a griglia unita (righe sottili, barrette colorate per evento, oggi con un filo rosso, giorno scelto con un
+// anello blu) e, a destra, la colonna bianca con gli eventi del giorno selezionato (risposta, orari, note, lista di carico).
+// I colori delle barrette dicono la risposta: da confermare, accettato, rifiutato. I dati e le azioni arrivano da FreelanceHome.
 const dateStr = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-const addDays = (s, n) => { const d = new Date(`${s}T12:00:00`); d.setDate(d.getDate() + n); return dateStr(d) }
-const mondayOf = s => { const d = new Date(`${s}T12:00:00`); return addDays(s, -((d.getDay() + 6) % 7)) }
-const toMin = hhmm => { const [h, m] = String(hhmm).split(':').map(Number); return h * 60 + (m || 0) }
 const TASK_COLOR = '#0066cc'
+const MAX_ROWS = 3
+const addDays = (s, n) => { const d = new Date(`${s}T12:00:00`); d.setDate(d.getDate() + n); return dateStr(d) }
+
+// Barrette di una settimana. Un evento presente in giorni consecutivi diventa UNA barra lunga (come nel Calendario dell'admin);
+// se prosegue nella settimana accanto la barra porta una freccina. Ogni barra prende la prima corsia libera in tutte le sue
+// colonne (prima quelle su più giorni); oltre MAX_ROWS corsie il giorno mostra "+N".
+function weekBars(week, byDay, taskLabel) {
+  const bars = []
+  const has = (date, id) => !!byDay[date]?.events.some(x => x.ev.id === id)
+  const ids = [...new Set(week.flatMap(c => (byDay[c.date]?.events || []).map(x => x.ev.id)))]
+  ids.forEach(id => {
+    for (let col = 0; col < 7; col++) {
+      if (!has(week[col].date, id)) continue
+      let end = col
+      while (end < 6 && has(week[end + 1].date, id)) end++
+      const { ev, shifts } = byDay[week[col].date].events.find(x => x.ev.id === id)
+      const time = shifts.find(sh => sh.time)?.time?.split('–')[0] || ''
+      const contL = col === 0 && has(addDays(week[0].date, -1), id)
+      const contR = end === 6 && has(addDays(week[6].date, 1), id)
+      const span = end - col + 1
+      const name = span > 1 || contL || contR || !time ? ev.name : `${time} ${ev.name}`
+      bars.push({ key: `${id}-${col}`, col, span, contL, contR, time, state: ev.response || 'pending', text: `${contL ? '‹ ' : ''}${name}${contR ? ' ›' : ''}` })
+      col = end
+    }
+  })
+  week.forEach((c, col) => (byDay[c.date]?.tasks || []).forEach(tk => bars.push({ key: tk.id, col, span: 1, contL: false, contR: false, time: tk.startTime || '', state: 'task', text: `${tk.startTime ? `${tk.startTime} ` : ''}${tk.label || taskLabel}` })))
+  bars.sort((a, b) => (b.span > 1) - (a.span > 1) || a.col - b.col || b.span - a.span || a.time.localeCompare(b.time))
+  const taken = []
+  const hidden = Array(7).fill(0)
+  bars.forEach(bar => {
+    const cols = Array.from({ length: bar.span }, (_, i) => bar.col + i)
+    let lane = 0
+    while (cols.some(c => taken[lane]?.[c])) lane++
+    taken[lane] ||= []
+    cols.forEach(c => { taken[lane][c] = true })
+    bar.lane = lane
+    if (lane >= MAX_ROWS) cols.forEach(c => { hidden[c]++ })
+  })
+  return { bars: bars.filter(b => b.lane < MAX_ROWS), hidden }
+}
 const PHASE_KEY = { montaggio: 'calendar.legendAssembly', smontaggio: 'calendar.legendDisassembly' }
+const lastDayOf = ev => (ev.dateEnd && ev.dateEnd >= ev.date ? ev.dateEnd : ev.date)
 const label = { margin: 0, fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--c-ink3)' }
-const iconBtn = { width: 34, height: 34, borderRadius: 10, background: 'var(--c-fill)', color: 'var(--c-ink2)', fontSize: 17, fontWeight: 800, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }
 
 const CSS = `
-.fl-d-btn:focus-visible { outline: 2px solid #e63946; outline-offset: 2px; }
-.fl-d-col { scrollbar-width: thin; }
-.fl-d-block { transition: box-shadow .12s ease, background .12s ease; }
-.fl-d-block:hover { box-shadow: 0 2px 10px rgba(0,0,0,.12); }
-@media (prefers-reduced-motion: reduce) { .fl-d-block { transition: none; } }
+.fl-d-cell { transition: background .1s ease, box-shadow .1s ease; }
+.fl-d-cell:hover { background: var(--c-alt) !important; }
+.fl-d-cell:focus-visible, .fl-d-btn:focus-visible { outline: 2px solid #0066cc; outline-offset: -2px; }
+.fl-d-col { scrollbar-width: none; -ms-overflow-style: none; }
+.fl-d-col::-webkit-scrollbar { display: none; width: 0; height: 0; }
 `
 
-// Affianca i blocchi che si sovrappongono nello stesso giorno: a ogni blocco una corsia (lane) e il numero di corsie del gruppo.
-function layoutDay(items) {
-  const sorted = [...items].sort((a, b) => a.start - b.start || b.end - a.end)
-  const out = []
-  let group = [], lanes = [], groupEnd = -1
-  const flush = () => { group.forEach(g => { g.cols = Math.max(1, lanes.length) }); out.push(...group); group = []; lanes = []; groupEnd = -1 }
-  sorted.forEach(it => {
-    if (group.length && it.start >= groupEnd) flush()
-    let lane = lanes.findIndex(end => end <= it.start)
-    if (lane === -1) { lane = lanes.length; lanes.push(it.end) } else lanes[lane] = it.end
-    group.push({ ...it, lane })
-    groupEnd = Math.max(groupEnd, it.end)
-  })
-  flush()
-  return out
-}
-
-export default function FreelanceDesktop({ data, byDay, respond, busyId, respondError }) {
+export default function FreelanceDesktop({ data, byDay, respond, busyId, respondError, tab = 'calendar', onTab, onOpenList, day: keptDay = null, onDayChange, children }) {
   const { t, i18n } = useTranslation()
   const lang = i18n.language
   const { me, team, today } = data
   const events = data.events
   const fmt = (d, o) => capitalize(formatDate(`${d}T12:00:00`, o, lang))
   const names = monthNames(lang)
-  const initials = weekdayInitials(lang)
 
-  const [weekStart, setWeekStart] = useState(() => mondayOf(today))
-  const [mini, setMini] = useState(() => { const d = new Date(`${today}T12:00:00`); return { year: d.getFullYear(), month: d.getMonth() } })
-  const [sel, setSel] = useState(null) // { kind: 'event' | 'task', id, date }
-  const bodyRef = useRef(null)
+  // Giorno scelto all'apertura: il primo da oggi in poi con qualcosa in programma, altrimenti oggi
+  const firstUpcoming = useMemo(() => Object.keys(byDay).sort().find(d => d >= today) || today, [byDay, today])
+  const [selected, setSelectedState] = useState(keptDay || firstUpcoming)
+  const setSelected = d => { setSelectedState(d); onDayChange?.(d) }
+  const [cursor, setCursor] = useState(() => { const d = keptDay || firstUpcoming; return { year: Number(d.slice(0, 4)), month: Number(d.slice(5, 7)) - 1 } })
 
-  // L'ora corrente per la linea rossa di oggi, aggiornata ogni minuto
-  const [nowMin, setNowMin] = useState(() => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() })
-  useEffect(() => {
-    const id = setInterval(() => { const d = new Date(); setNowMin(d.getHours() * 60 + d.getMinutes()) }, 60000)
-    return () => clearInterval(id)
-  }, [])
+  const go = delta => setCursor(c => { const d = new Date(c.year, c.month + delta, 1); return { year: d.getFullYear(), month: d.getMonth() } })
+  const goToday = () => { setCursor({ year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) - 1 }); setSelected(today) }
+  const isCurrentMonth = cursor.year === Number(today.slice(0, 4)) && cursor.month === Number(today.slice(5, 7)) - 1
 
-  const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart])
-
-  // Per ogni giorno della settimana: blocchi con orario (da disporre sulle ore) e voci "tutto il giorno"
-  const week = useMemo(() => {
-    const timedAll = []
-    const perDay = days.map(date => {
-      const info = byDay[date] || { events: [], tasks: [] }
-      const timed = [], allDay = []
-      info.events.forEach(({ ev, shifts }) => shifts.forEach(sh => {
-        const base = { key: `e-${sh.key}`, kind: 'event', id: ev.id, date, name: ev.name, state: ev.response || 'pending', phase: sh.phase }
-        const m = sh.time && /^(\d{1,2}:\d{2})[–-](\d{1,2}:\d{2})?/.exec(sh.time)
-        if (m) {
-          const start = toMin(m[1])
-          const end = m[2] ? toMin(m[2]) : start + 60
-          timed.push({ ...base, time: sh.time, start, end: end > start ? end : 24 * 60 })
-        } else allDay.push(base)
-      }))
-      info.tasks.forEach(tk => {
-        const base = { key: `t-${tk.id}`, kind: 'task', id: tk.id, date, name: tk.label || t('guest.task'), state: 'task', phase: null }
-        if (tk.startTime && tk.endTime) {
-          const start = toMin(tk.startTime), end = toMin(tk.endTime)
-          timed.push({ ...base, time: `${tk.startTime}–${tk.endTime}`, start, end: end > start ? end : 24 * 60 })
-        } else allDay.push(base)
-      })
-      timed.forEach(x => timedAll.push(x))
-      return { date, timed: layoutDay(timed), allDay }
+  // Settimane intere da lunedì: i giorni dei mesi vicini restano sfumati, come nel Calendario dell'admin
+  const cells = useMemo(() => {
+    const first = new Date(cursor.year, cursor.month, 1, 12)
+    const start = new Date(first); start.setDate(1 - ((first.getDay() + 6) % 7))
+    const daysInMonth = new Date(cursor.year, cursor.month + 1, 0).getDate()
+    const rows = Math.ceil((((first.getDay() + 6) % 7) + daysInMonth) / 7)
+    return Array.from({ length: rows * 7 }, (_, i) => {
+      const d = new Date(start); d.setDate(start.getDate() + i)
+      return { date: dateStr(d), day: d.getDate(), current: d.getMonth() === cursor.month }
     })
-    const startH = Math.max(0, Math.min(8, timedAll.length ? Math.floor(Math.min(...timedAll.map(x => x.start)) / 60) : 8))
-    const endH = Math.min(24, Math.max(19, timedAll.length ? Math.ceil(Math.max(...timedAll.map(x => x.end)) / 60) : 19))
-    const firstStart = timedAll.length ? Math.min(...timedAll.map(x => x.start)) : 9 * 60
-    return { perDay, startH, endH, firstStart }
-  }, [days, byDay, t])
-
-  // Cambiando settimana la griglia scorre al primo impegno (o alle 9 se la settimana è vuota)
-  useEffect(() => {
-    if (bodyRef.current) bodyRef.current.scrollTop = Math.max(0, ((week.firstStart - week.startH * 60) * PX) / 60 - 24)
-  }, [weekStart]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const goWeek = start => {
-    setWeekStart(start)
-    const d = new Date(`${addDays(start, 3)}T12:00:00`)
-    setMini({ year: d.getFullYear(), month: d.getMonth() })
-  }
-  const goDate = date => { goWeek(mondayOf(date)) }
-
-  // Primo evento da oggi in poi a cui non ha ancora risposto
-  const pending = events.filter(ev => !ev.response && (ev.dateEnd && ev.dateEnd >= ev.date ? ev.dateEnd : ev.date) >= today)
-  const firstPendingDate = Object.keys(byDay).sort().find(d => d >= today && byDay[d].events.some(({ ev }) => !ev.response))
-  const goPending = () => {
-    if (!firstPendingDate) return
-    goDate(firstPendingDate)
-    const hit = byDay[firstPendingDate].events.find(({ ev }) => !ev.response)
-    if (hit) setSel({ kind: 'event', id: hit.ev.id, date: firstPendingDate })
-  }
-
-  // Mese piccolo a sinistra: settimana che parte da lunedì, con la settimana mostrata evidenziata
-  const first = new Date(mini.year, mini.month, 1)
-  const lead = (first.getDay() + 6) % 7
-  const daysInMonth = new Date(mini.year, mini.month + 1, 0).getDate()
-  const cells = [...Array.from({ length: lead }, () => null), ...Array.from({ length: daysInMonth }, (_, i) => dateStr(new Date(mini.year, mini.month, i + 1)))]
-  const goMini = delta => setMini(c => { const d = new Date(c.year, c.month + delta, 1); return { year: d.getFullYear(), month: d.getMonth() } })
+  }, [cursor])
+  const weekdays = useMemo(() => Array.from({ length: 7 }, (_, i) => capitalize(new Date(2024, 0, 1 + i, 12).toLocaleDateString(lang, { weekday: 'short' }))), [lang])
 
   const colorOf = state => (state === 'task' ? TASK_COLOR : RESPONSE_COLOR[state])
-  const isSel = b => !!sel && sel.kind === b.kind && sel.id === b.id && sel.date === b.date
-  const rangeLabel = (() => {
-    const a = new Date(`${weekStart}T12:00:00`), b = new Date(`${addDays(weekStart, 6)}T12:00:00`)
-    return a.getMonth() === b.getMonth() ? `${names[a.getMonth()]} ${a.getFullYear()}` : `${names[a.getMonth()].slice(0, 3)} – ${names[b.getMonth()].slice(0, 3)} ${b.getFullYear()}`
-  })()
+  const pending = events.filter(ev => !ev.response && lastDayOf(ev) >= today)
+  const goPending = () => {
+    const d = Object.keys(byDay).sort().find(x => x >= today && byDay[x].events.some(({ ev }) => !ev.response))
+    if (!d) return
+    setSelected(d)
+    setCursor({ year: Number(d.slice(0, 4)), month: Number(d.slice(5, 7)) - 1 })
+  }
 
-  // Dettaglio a destra
-  const selEvent = sel?.kind === 'event' ? events.find(e => e.id === sel.id) : null
-  const selShifts = selEvent ? (byDay[sel.date]?.events.find(x => x.ev.id === selEvent.id)?.shifts || []) : []
-  const selTask = sel?.kind === 'task' ? byDay[sel.date]?.tasks.find(tk => tk.id === sel.id) : null
-  const selLast = selEvent ? (selEvent.dateEnd && selEvent.dateEnd >= selEvent.date ? selEvent.dateEnd : selEvent.date) : null
-
-  const hours = Array.from({ length: week.endH - week.startH }, (_, i) => week.startH + i)
-  const gridH = (week.endH - week.startH) * PX
-  const gutter = 52
+  const day = byDay[selected]
+  const anyEvent = Object.keys(byDay).length > 0
+  const dayCount = day ? day.events.length + day.tasks.length : 0
 
   return (
-    <div style={{ height: '100dvh', display: 'grid', gridTemplateColumns: 'clamp(208px, 18vw, 264px) minmax(0, 1fr) clamp(320px, 28vw, 400px)', background: 'var(--c-sheet, var(--bg))', color: 'var(--c-ink)', overflow: 'hidden' }}>
+    <div style={{ height: '100dvh', display: 'flex', flexDirection: 'column', background: 'var(--bg)', color: 'var(--c-ink)', overflow: 'hidden' }}>
       <style>{CSS}</style>
 
-      {/* ── Sinistra: chi sono, mese, riepilogo ── */}
-      <aside className="fl-d-col" style={{ overflowY: 'auto', padding: '22px 16px 20px', borderInlineEnd: '1px solid var(--c-line)', display: 'flex', flexDirection: 'column', gap: 18 }}>
-        <div>
-          <p style={label}>{team.name}</p>
-          <h1 style={{ fontSize: 20, fontWeight: 800, margin: '4px 0 0', letterSpacing: '-0.2px', overflowWrap: 'anywhere' }}>{t('guest.hello', { name: me.name })}</h1>
+      {/* Intestazione bianca, come nel Calendario dell'admin */}
+      <header style={{ position: 'relative', background: 'var(--c-surface)', borderBottom: '1px solid var(--c-line)', padding: '18px 32px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, minWidth: 0 }}>
+          <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800, letterSpacing: '-0.5px', whiteSpace: 'nowrap' }}>{t(tab === 'lists' ? 'freelance.tabLists' : tab === 'settings' ? 'freelance.tabSettings' : 'calendar.title')}</h1>
+          <span style={{ fontSize: 13, color: 'var(--c-ink3)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{team.name}</span>
         </div>
+        <div style={{ position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }}><FreelanceTabs tab={tab} onChange={onTab} /></div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0 }}>
+          <span style={{ fontSize: 14, fontWeight: 700 }}>{t('guest.hello', { name: me.name })}</span>
+          <LogoutButton name={me.name} className="btn btn-secondary" style={{ padding: '8px 16px', fontSize: 13 }} />
+        </div>
+      </header>
 
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-            <span style={{ fontSize: 14, fontWeight: 800 }}>{names[mini.month]} {mini.year}</span>
-            <span style={{ display: 'flex', gap: 4 }}>
-              <button type="button" className="btn-no-anim fl-d-btn" onClick={() => goMini(-1)} aria-label={t('freelance.prevMonth')} style={{ ...iconBtn, width: 28, height: 28, fontSize: 15 }}>‹</button>
-              <button type="button" className="btn-no-anim fl-d-btn" onClick={() => goMini(1)} aria-label={t('freelance.nextMonth')} style={{ ...iconBtn, width: 28, height: 28, fontSize: 15 }}>›</button>
-            </span>
+      {tab !== 'calendar' ? children : <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 16, padding: '0 0 0 16px' }}>
+        {/* Colonna del mese */}
+        <div className="fl-d-col" style={{ flex: 1, minWidth: 0, overflowY: 'auto', overscrollBehavior: 'contain', paddingBottom: 48, paddingInlineEnd: 0 }}>
+          {pending.length > 0 && (
+            <button type="button" className="btn-no-anim fl-d-btn" onClick={goPending}
+              style={{ width: '100%', marginTop: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, textAlign: 'left', padding: '12px 14px', borderRadius: 12, background: `${RESPONSE_COLOR.pending}18`, border: `1.5px solid ${RESPONSE_COLOR.pending}`, color: 'var(--c-ink)' }}>
+              <span style={{ fontSize: 14, fontWeight: 800 }}>{t('freelance.toConfirm', { count: pending.length })}</span>
+              <span style={{ fontSize: 13, fontWeight: 800, color: RESPONSE_COLOR.pending, whiteSpace: 'nowrap' }}>{t('freelance.toConfirmGo')} ›</span>
+            </button>
+          )}
+
+          {/* Navigazione mese, centrata */}
+          <div style={{ display: 'flex', justifyContent: 'center', padding: '20px 0 10px', minHeight: 36 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+              <button type="button" onClick={() => go(-1)} aria-label={t('freelance.prevMonth')} className="btn-no-anim fl-d-btn"
+                style={{ width: 22, height: 22, borderRadius: 6, background: 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, color: 'var(--c-ink3)' }}>‹</button>
+              <button type="button" onClick={goToday} className="btn-no-anim rc-cal-today-btn fl-d-btn"
+                style={{ textAlign: 'center', background: 'none', border: 'none', padding: '2px 10px', borderRadius: 9 }}>
+                <div style={{ fontSize: 15, fontWeight: 800, whiteSpace: 'nowrap', color: 'var(--c-ink)' }}>{names[cursor.month]} {cursor.year}</div>
+                <div className="rc-cal-today-label" style={{ fontSize: 11, fontWeight: 800, marginTop: 1, color: isCurrentMonth ? '#e63946' : 'var(--c-ink2)' }}>{t('guest.today')}</div>
+              </button>
+              <button type="button" onClick={() => go(1)} aria-label={t('freelance.nextMonth')} className="btn-no-anim fl-d-btn"
+                style={{ width: 22, height: 22, borderRadius: 6, background: 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, color: 'var(--c-ink3)' }}>›</button>
+            </div>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', rowGap: 2 }}>
-            {initials.map((w, i) => <span key={i} style={{ ...label, textAlign: 'center', padding: '2px 0 4px', fontSize: 10 }}>{w}</span>)}
-            {cells.map((date, i) => {
-              if (!date) return <span key={`e${i}`} />
-              const info = byDay[date]
-              const inWeek = days.includes(date)
-              const dow = (new Date(`${date}T12:00:00`).getDay() + 6) % 7
-              const isToday = date === today
-              const dots = info ? [...new Set([...info.events.map(({ ev }) => ev.response || 'pending'), ...(info.tasks.length ? ['task'] : [])])].slice(0, 3) : []
+
+          {/* Griglia unita in un contenitore con bordo, separata solo da righe sottili */}
+          <div style={{ background: 'var(--c-surface)', border: '1px solid var(--c-line)', borderRadius: 16, overflow: 'hidden' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', borderBottom: '1px solid var(--c-line)' }}>
+              {weekdays.map((w, i) => (
+                <div key={i} style={{ textAlign: 'center', fontSize: 11.5, fontWeight: 700, color: 'var(--c-ink3)', textTransform: 'uppercase', letterSpacing: '0.4px', padding: '9px 0' }}>{w}</div>
+              ))}
+            </div>
+            {Array.from({ length: cells.length / 7 }, (_, w) => {
+              const week = cells.slice(w * 7, w * 7 + 7)
+              const isLastRow = w === cells.length / 7 - 1
+              const { bars, hidden } = weekBars(week, byDay, t('guest.task'))
               return (
-                <button key={date} type="button" className="btn-no-anim fl-d-btn" onClick={() => goDate(date)}
-                  aria-label={fmt(date, { weekday: 'long', day: 'numeric', month: 'long' })} aria-current={isToday ? 'date' : undefined}
-                  style={{ height: 36, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2, background: inWeek ? 'var(--c-fill)' : 'transparent',
-                    borderRadius: inWeek ? `${dow === 0 ? 10 : 0}px ${dow === 6 ? 10 : 0}px ${dow === 6 ? 10 : 0}px ${dow === 0 ? 10 : 0}px` : 0 }}>
-                  <span style={{ minWidth: 22, height: 22, borderRadius: 11, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12.5, fontWeight: isToday || info ? 800 : 600, background: isToday ? '#e63946' : 'transparent', color: isToday ? '#fff' : 'var(--c-ink)' }}>{Number(date.slice(8))}</span>
-                  <span style={{ display: 'flex', gap: 2, height: 4 }}>{dots.map(s => <span key={s} style={{ width: 4, height: 4, borderRadius: 2, background: colorOf(s) }} />)}</span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        {pending.length > 0 && (
-          <button type="button" className="btn-no-anim fl-d-btn" onClick={goPending}
-            style={{ textAlign: 'left', padding: '12px 12px', borderRadius: 12, background: `${RESPONSE_COLOR.pending}18`, border: `1.5px solid ${RESPONSE_COLOR.pending}`, color: 'var(--c-ink)' }}>
-            <span style={{ display: 'block', fontSize: 13.5, fontWeight: 800 }}>{t('freelance.toConfirm', { count: pending.length })}</span>
-            <span style={{ display: 'block', marginTop: 3, fontSize: 12.5, fontWeight: 800, color: RESPONSE_COLOR.pending }}>{t('freelance.toConfirmGo')} ›</span>
-          </button>
-        )}
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5, fontWeight: 700, color: 'var(--c-ink2)' }}>
-          {[['pending', 'freelance.legendPending'], ['accepted', 'freelance.legendAccepted'], ['declined', 'freelance.legendDeclined'], ['task', 'freelance.legendTask']].map(([k, key]) => (
-            <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 3, background: colorOf(k) }} />{t(key)}</span>
-          ))}
-        </div>
-
-        <div style={{ marginTop: 'auto' }}>
-          <LogoutButton name={me.name} className="btn btn-secondary" style={{ padding: '9px 16px', fontSize: 13, width: '100%' }} />
-        </div>
-      </aside>
-
-      {/* ── Centro: la settimana ── */}
-      <main style={{ display: 'flex', flexDirection: 'column', minWidth: 0, background: 'var(--c-surface)' }}>
-        <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '18px 22px 12px' }}>
-          <h2 style={{ margin: 0, fontSize: 26, fontWeight: 800, letterSpacing: '-0.4px' }}>{rangeLabel}</h2>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button type="button" className="btn-no-anim fl-d-btn" onClick={() => goWeek(mondayOf(today))}
-              style={{ height: 34, padding: '0 14px', borderRadius: 10, background: 'var(--c-fill)', color: 'var(--c-ink)', fontSize: 13.5, fontWeight: 800 }}>{t('guest.today')}</button>
-            <button type="button" className="btn-no-anim fl-d-btn" onClick={() => goWeek(addDays(weekStart, -7))} aria-label={t('freelance.prevWeek')} style={iconBtn}>‹</button>
-            <button type="button" className="btn-no-anim fl-d-btn" onClick={() => goWeek(addDays(weekStart, 7))} aria-label={t('freelance.nextWeek')} style={iconBtn}>›</button>
-          </div>
-        </header>
-
-        {/* Intestazione dei giorni + voci "tutto il giorno" */}
-        <div style={{ display: 'grid', gridTemplateColumns: `${gutter}px repeat(7, minmax(0, 1fr))`, borderBottom: '1px solid var(--c-line)', paddingInlineEnd: 8 }}>
-          <span />
-          {week.perDay.map(({ date, allDay }) => {
-            const isToday = date === today
-            return (
-              <div key={date} style={{ padding: '4px 4px 8px', minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '0 2px 6px' }}>
-                  <span style={{ fontSize: 12.5, fontWeight: 700, color: isToday ? '#e63946' : 'var(--c-ink2)' }}>{fmt(date, { weekday: 'short' })}</span>
-                  <span style={{ minWidth: 26, height: 26, borderRadius: 13, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 14.5, fontWeight: 800, background: isToday ? '#e63946' : 'transparent', color: isToday ? '#fff' : 'var(--c-ink)' }}>{Number(date.slice(8))}</span>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                  {allDay.map(b => {
-                    const c = colorOf(b.state), declined = b.state === 'declined'
+                <div key={week[0].date} style={{ position: 'relative', display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))' }}>
+                  {week.map((cell, col) => {
+                    const info = byDay[cell.date]
+                    const isToday = cell.date === today, isPast = cell.date < today, isSel = cell.date === selected
+                    const names = [...(info?.events || []).map(x => x.ev.name), ...(info?.tasks || []).map(tk => tk.label || t('guest.task'))]
                     return (
-                      <button key={b.key} type="button" className="btn-no-anim fl-d-btn fl-d-block" onClick={() => setSel({ kind: b.kind, id: b.id, date: b.date })}
-                        aria-pressed={isSel(b)} title={b.name}
-                        style={{ textAlign: 'left', padding: '3px 7px', borderRadius: 6, fontSize: 11.5, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                          background: declined ? 'transparent' : c, color: declined ? c : '#fff', boxShadow: isSel(b) ? '0 0 0 2px var(--c-ink)' : declined ? `inset 0 0 0 1.5px ${c}` : 'none', textDecoration: declined ? 'line-through' : 'none' }}>
-                        {b.name}
+                      <button key={cell.date} type="button" className="fl-d-cell btn-no-anim" onClick={() => { setSelected(cell.date); if (!cell.current) setCursor({ year: Number(cell.date.slice(0, 4)), month: Number(cell.date.slice(5, 7)) - 1 }) }}
+                        aria-pressed={isSel} aria-current={isToday ? 'date' : undefined}
+                        aria-label={`${fmt(cell.date, { weekday: 'long', day: 'numeric', month: 'long' })}${names.length ? ` · ${names.join(', ')}` : ''}`}
+                        style={{
+                          position: 'relative', minHeight: 118, borderRadius: 0, padding: '8px 6px 6px', minWidth: 0,
+                          borderRight: col === 6 ? 'none' : '1px solid var(--c-line)', borderBottom: isLastRow ? 'none' : '1px solid var(--c-line)',
+                          background: isSel ? 'rgba(0,102,204,0.08)' : isToday ? 'rgba(230,57,70,0.045)' : cell.current ? 'var(--c-surface)' : 'transparent',
+                          boxShadow: isSel ? 'inset 0 0 0 1.5px #0066cc' : isToday ? 'inset 0 2px 0 #e63946' : 'none',
+                          opacity: cell.current ? (isPast ? 0.5 : 1) : 0.3,
+                          display: 'flex', flexDirection: 'column', alignItems: 'center', cursor: 'pointer',
+                        }}>
+                        <span style={{ fontSize: 14, lineHeight: '18px', fontWeight: isToday ? 800 : 600, color: isToday ? 'var(--accent)' : (cell.current ? 'var(--text)' : 'var(--text3)') }}>{cell.day}</span>
+                        {hidden[col] > 0 && <span aria-hidden="true" style={{ marginTop: 'auto', fontSize: 9.5, fontWeight: 800, color: 'var(--text3)' }}>+{hidden[col]}</span>}
                       </button>
                     )
                   })}
+                  {/* Le barre stanno sopra le celle e non intercettano il tocco: si tocca sempre il giorno */}
+                  <div aria-hidden="true" style={{ position: 'absolute', insetInline: 0, top: 31, display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gridAutoRows: 16, rowGap: 3, pointerEvents: 'none' }}>
+                    {bars.map(bar => {
+                      const c = colorOf(bar.state), declined = bar.state === 'declined'
+                      const covered = week.slice(bar.col, bar.col + bar.span)
+                      const opacity = covered.every(x => !x.current) ? 0.3 : covered.every(x => x.date < today) ? 0.5 : 1
+                      return (
+                        <span key={bar.key} style={{
+                          gridColumn: `${bar.col + 1} / span ${bar.span}`, gridRow: bar.lane + 1, minWidth: 0, opacity,
+                          marginInlineStart: bar.contL ? 0 : 6, marginInlineEnd: bar.contR ? 0 : 6,
+                          fontSize: 9.5, fontWeight: 700, lineHeight: '16px', padding: '0 5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'center',
+                          borderStartStartRadius: bar.contL ? 0 : 4, borderEndStartRadius: bar.contL ? 0 : 4, borderStartEndRadius: bar.contR ? 0 : 4, borderEndEndRadius: bar.contR ? 0 : 4,
+                          background: declined ? 'var(--c-surface)' : c, color: declined ? c : '#fff', boxShadow: declined ? `inset 0 0 0 1px ${c}` : 'none', textDecoration: declined ? 'line-through' : 'none',
+                        }}>{bar.text}</span>
+                      )
+                    })}
+                  </div>
                 </div>
-              </div>
-            )
-          })}
-        </div>
+              )
+            })}
+          </div>
 
-        {/* Griglia delle ore */}
-        <div ref={bodyRef} className="fl-d-col" style={{ flex: 1, overflowY: 'auto', position: 'relative' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: `${gutter}px repeat(7, minmax(0, 1fr))`, height: gridH, position: 'relative', paddingInlineEnd: 8 }}>
-            <div style={{ position: 'relative' }}>
-              {hours.map((h, i) => (
-                <span key={h} style={{ position: 'absolute', top: i * PX - 7, insetInlineEnd: 8, fontSize: 11, fontWeight: 700, color: 'var(--c-ink3)', fontVariantNumeric: 'tabular-nums', visibility: i === 0 ? 'hidden' : 'visible' }}>{String(h).padStart(2, '0')}:00</span>
-              ))}
-            </div>
-            {week.perDay.map(({ date, timed }) => (
-              <div key={date} style={{ position: 'relative', borderInlineStart: '1px solid var(--c-line)', background: date === today ? 'rgba(230,57,70,0.035)' : 'transparent' }}>
-                {hours.map((h, i) => <span key={h} aria-hidden="true" style={{ position: 'absolute', insetInline: 0, top: i * PX, borderTop: i === 0 ? 'none' : '1px solid var(--c-line)' }} />)}
-                {date === today && nowMin >= week.startH * 60 && nowMin <= week.endH * 60 && (
-                  <span aria-hidden="true" style={{ position: 'absolute', insetInline: 0, top: ((nowMin - week.startH * 60) * PX) / 60, height: 2, background: '#e63946', zIndex: 3 }}>
-                    <span style={{ position: 'absolute', insetInlineStart: -4, top: -3, width: 8, height: 8, borderRadius: 4, background: '#e63946' }} />
-                  </span>
-                )}
-                {timed.map(b => {
-                  const c = colorOf(b.state), declined = b.state === 'declined'
-                  const top = ((Math.max(b.start, week.startH * 60) - week.startH * 60) * PX) / 60
-                  const height = Math.max(22, ((Math.min(b.end, week.endH * 60) - Math.max(b.start, week.startH * 60)) * PX) / 60 - 2)
-                  const selected = isSel(b)
-                  return (
-                    <button key={b.key} type="button" className="btn-no-anim fl-d-btn fl-d-block" onClick={() => setSel({ kind: b.kind, id: b.id, date: b.date })}
-                      aria-pressed={selected} aria-label={`${b.name}, ${b.time}`}
-                      style={{ position: 'absolute', top, height, insetInlineStart: `calc(${b.lane * STEP}% + 2px)`, width: `calc(${b.cols === 1 ? 100 : Math.max(55, 100 - (b.cols - 1) * STEP)}% - 4px)`, zIndex: selected ? 10 : b.lane + 1,
-                        textAlign: 'left', padding: '4px 6px 4px 8px', borderRadius: 8, overflow: 'hidden',
-                        background: declined ? 'var(--c-surface)' : `${c}${selected ? '33' : '1f'}`, color: 'var(--c-ink)',
-                        borderInlineStart: `3px solid ${c}`, boxShadow: selected ? `0 0 0 2px ${c}` : declined ? `inset 0 0 0 1px ${c}66` : 'none' }}>
-                      <span style={{ display: 'block', fontSize: 12, fontWeight: 800, lineHeight: 1.25, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: height < 40 ? 'nowrap' : 'normal', textDecoration: declined ? 'line-through' : 'none' }}>{b.name}</span>
-                      {height >= 38 && <span style={{ display: 'block', marginTop: 1, fontSize: 11, fontWeight: 700, color: 'var(--c-ink2)', fontVariantNumeric: 'tabular-nums' }}>{b.time}</span>}
-                      {height >= 58 && b.phase && PHASE_KEY[b.phase] && <span style={{ display: 'block', marginTop: 1, fontSize: 10.5, fontWeight: 800, color: c }}>{t(PHASE_KEY[b.phase])}</span>}
-                    </button>
-                  )
-                })}
+          {/* Legenda */}
+          <div style={{ display: 'flex', gap: 12, marginTop: 14, padding: '0 0 0 4px', flexWrap: 'wrap' }}>
+            {[['pending', 'freelance.legendPending'], ['accepted', 'freelance.legendAccepted'], ['declined', 'freelance.legendDeclined'], ['task', 'freelance.legendTask']].map(([k, key]) => (
+              <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: colorOf(k), display: 'inline-block' }} />
+                <span style={{ fontSize: 12, color: 'var(--text2)' }}>{t(key)}</span>
               </div>
             ))}
           </div>
         </div>
-      </main>
 
-      {/* ── Destra: dettaglio ── */}
-      <aside className="fl-d-col" style={{ overflowY: 'auto', padding: '22px 18px 28px', borderInlineStart: '1px solid var(--c-line)' }}>
-        {respondError && <p role="alert" style={{ margin: '0 0 12px', fontSize: 13.5, fontWeight: 700, color: RESPONSE_COLOR.declined }}>{t('freelance.respondError')}</p>}
-        {selEvent ? (
-          <>
-            <p style={{ ...label, marginBottom: 10 }}>{fmt(sel.date, { weekday: 'long', day: 'numeric', month: 'long' })}{sel.date === today ? ` · ${t('guest.today')}` : ''}</p>
-            <AssignedEventCard key={`${selEvent.id}-${sel.date}`} ev={selEvent} shifts={selShifts} response={selEvent.response} busy={busyId === selEvent.id}
-              canRespond={selLast >= today} onRespond={respond} calendarButtons listOpen />
-          </>
-        ) : selTask ? (
-          <>
-            <p style={{ ...label, marginBottom: 10 }}>{fmt(sel.date, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
-            <div style={{ background: 'var(--c-surface)', border: '1px solid var(--c-line)', borderRadius: 16, padding: '14px 14px' }}>
-              <span style={{ fontSize: 17, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{selTask.startTime && selTask.endTime ? `${selTask.startTime}–${selTask.endTime}` : t('guest.allDay')}</span>
-              <p style={{ margin: '4px 0 0', fontSize: 15, fontWeight: 700 }}>{selTask.label || t('guest.task')}</p>
-            </div>
-          </>
-        ) : (
-          <div style={{ marginTop: 60, textAlign: 'center', color: 'var(--c-ink2)', fontSize: 14, lineHeight: 1.55, padding: '0 12px' }}>
-            {events.length === 0 && (data.tasks || []).length === 0 ? t('freelance.nothingYet') : t('freelance.pickEvent')}
-          </div>
-        )}
-      </aside>
+        {/* Colonna bianca a destra: il giorno selezionato */}
+        <aside className="fl-d-col" style={{ width: 'clamp(380px, 32vw, 460px)', flexShrink: 0, background: 'var(--c-surface)', borderLeft: '1px solid var(--c-line)', padding: '20px 28px', overflowY: 'auto', overscrollBehavior: 'contain' }}>
+          <p style={{ ...label, marginBottom: 4 }}>{selected === today ? t('guest.today') : fmt(selected, { weekday: 'long' })}</p>
+          <h2 style={{ margin: '0 0 16px', fontSize: 22, fontWeight: 800, letterSpacing: '-0.4px' }}>{fmt(selected, { day: 'numeric', month: 'long', year: 'numeric' })}</h2>
+          {respondError && <p role="alert" style={{ margin: '0 0 12px', fontSize: 13.5, fontWeight: 700, color: RESPONSE_COLOR.declined }}>{t('freelance.respondError')}</p>}
+          {dayCount === 0 ? (
+            <p style={{ margin: '24px 0 0', fontSize: 14, color: 'var(--c-ink2)', lineHeight: 1.55, textAlign: 'center' }}>{anyEvent ? t('freelance.dayEmpty') : t('freelance.nothingYet')}</p>
+          ) : (
+            <>
+              {day.events.map(({ ev, shifts }) => (
+                <AssignedEventCard key={`${ev.id}-${selected}`} ev={ev} shifts={shifts} response={ev.response} busy={busyId === ev.id}
+                  canRespond={lastDayOf(ev) >= today} onRespond={respond} calendarButtons onOpenList={onOpenList} />
+              ))}
+              {day.tasks.map(tk => (
+                <div key={tk.id} style={{ border: '1px solid var(--c-line)', borderRadius: 16, padding: '12px 14px', marginBottom: 14, background: 'var(--c-surface)' }}>
+                  <span style={{ fontSize: 17, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{tk.startTime && tk.endTime ? `${tk.startTime}–${tk.endTime}` : t('guest.allDay')}</span>
+                  <p style={{ margin: '3px 0 0', fontSize: 14, fontWeight: 600 }}>{tk.label || t('guest.task')}</p>
+                </div>
+              ))}
+            </>
+          )}
+        </aside>
+      </div>}
     </div>
   )
 }

@@ -10,7 +10,7 @@ import { Pin, User, List, Wrench, Check, Search, Clock } from '../components/Ico
 import { eventHoursLabel, phaseHoursLabel, isRentLastDay, eventTimeForDay, DEFAULT_START, DEFAULT_END } from '../utils/assignmentTimes'
 import { useModalDrag } from '../hooks/useModalDrag'
 import { useModalScrollLock } from '../hooks/useModalScrollLock'
-import { useSwipeMonth } from '../hooks/useSwipeMonth'
+import MonthPager from '../components/MonthPager'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { useAuth } from '../context/AuthContext'
 import { useConfirm } from '../context/ConfirmProvider'
@@ -469,8 +469,6 @@ export default function Calendar() {
     })
   }, [teamId])
 
-  const cells = getMonthGrid(cursor.year, cursor.month)
-
   // Raggruppa eventi per data — tutti i giorni tra inizio e fine
   const eventsByDate = {}
   events.forEach(e => {
@@ -505,6 +503,8 @@ export default function Calendar() {
   // non bastano (più di 3, o 2 da telefono) l'evento resta una riga normale in ogni cella.
   const SPAN_LANES = isMobile ? 2 : 3
   const eventLastDay = e => (e.dateEnd && e.dateEnd >= e.date ? e.dateEnd : e.date)
+  // (funzione, perché trascinando il calendario si disegnano anche i mesi vicini)
+  const buildWeekSegs = cells => {
   const weekSegs = []
   for (let w = 0; w < Math.ceil(cells.length / 7); w++) {
     const days = cells.slice(w * 7, w * 7 + 7).map(c => toDateStr(c.dateObj))
@@ -531,6 +531,8 @@ export default function Calendar() {
       sg.lane = lane
     })
     weekSegs.push(segs.filter(sg => sg.lane >= 0))
+  }
+  return weekSegs
   }
 
   // Futuri (oggi compreso) prima, dal più vicino — poi i passati, dal più
@@ -616,7 +618,6 @@ export default function Calendar() {
   const goPrevMonth = () => setCursor(c => c.month === 0 ? { year: c.year - 1, month: 11 } : { year: c.year, month: c.month - 1 })
   const goNextMonth = () => setCursor(c => c.month === 11 ? { year: c.year + 1, month: 0 } : { year: c.year, month: c.month + 1 })
   const goToday = () => { setCursor({ year: today.getFullYear(), month: today.getMonth() }); setSelectedDate(todayStr) }
-  const swipeMonth = useSwipeMonth(goPrevMonth, goNextMonth)
   const isCurrentMonth = cursor.year === today.getFullYear() && cursor.month === today.getMonth()
 
   const absencesOnDate = (dStr) => unavailability
@@ -839,7 +840,12 @@ export default function Calendar() {
         </div>
 
         {/* Griglia mese — puntini colorati, tap per selezionare il giorno; swipe orizzontale per cambiare mese */}
-        <div key={`${cursor.year}-${cursor.month}`} className="cal-grid-swipe" {...swipeMonth} style={{ display:'grid', gridTemplateColumns:'repeat(7,minmax(0,1fr))' }}>
+        <MonthPager monthKey={`${cursor.year}-${cursor.month}`} onPrev={goPrevMonth} onNext={goNextMonth} renderPage={offset => {
+          const pageMonth = new Date(cursor.year, cursor.month + offset, 1)
+          const cells = getMonthGrid(pageMonth.getFullYear(), pageMonth.getMonth())
+          const weekSegs = buildWeekSegs(cells)
+          return (
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(7,minmax(0,1fr))' }}>
           {cells.map((cell, i) => {
             const isLastCol = i % 7 === 6
             const isLastRow = Math.floor(i / 7) === Math.ceil(cells.length / 7) - 1
@@ -1059,6 +1065,8 @@ export default function Calendar() {
             )
           })}
         </div>
+          )
+        }} />
         </div>
 
         {/* Legenda */}

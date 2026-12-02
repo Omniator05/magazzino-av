@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import LogoutButton from '../components/LogoutButton'
 import AssignedEventCard, { RESPONSE_COLOR } from '../components/AssignedEventCard'
 import FreelanceDesktop from '../components/FreelanceDesktop'
+import MonthPager from '../components/MonthPager'
+import FreelanceSettings from '../components/FreelanceSettings'
+import { FreelanceTabs, FreelanceListIndex, FreelanceListDetail } from '../components/FreelanceLists'
 import { useIsMobile } from '../hooks/useIsMobile'
-import { fetchFreelanceView, respondToEvent } from '../utils/freelance'
+import { fetchFreelanceView, respondToEvent, markItem } from '../utils/freelance'
 import { formatDate, capitalize, monthNames, weekdayInitials } from '../utils/formatDate'
 
 // Home di un account Freelance (personale esterno con login): un calendario del mese, vuoto tranne i giorni in cui è
@@ -43,6 +47,11 @@ export default function FreelanceHome() {
   const lang = i18n.language
   // Schermi larghi: agenda a tre colonne (FreelanceDesktop); telefono e tablet stretto: la pagina a una colonna qui sotto
   const compact = useIsMobile(1179)
+  // La scheda aperta sta nell'indirizzo (?view=lists&event=…): il tasto "indietro" del telefono torna dove si era
+  const [params, setParams] = useSearchParams()
+  const tab = ['lists', 'settings'].includes(params.get('view')) ? params.get('view') : 'calendar'
+  const openId = tab === 'lists' ? params.get('event') : null
+  const [deskDay, setDeskDay] = useState(null)   // giorno scelto nel calendario largo: resta tornando dalle liste
   const [state, setState] = useState({ loading: true })
   const now = new Date()
   const [cursor, setCursor] = useState({ year: now.getFullYear(), month: now.getMonth() })
@@ -51,6 +60,8 @@ export default function FreelanceHome() {
   const dayRef = useRef(null)
   const [busyId, setBusyId] = useState(null)
   const [respondError, setRespondError] = useState(false)
+  const [markBusy, setMarkBusy] = useState('')   // spunta pronto/caricato in corso: `${itemId}:${campo}`
+  const [markError, setMarkError] = useState('')  // codice dell'ultimo errore di una spunta
 
   const load = useCallback(() => fetchFreelanceView().then(r => setState(r.data ? { data: r.data } : { error: r.error })), [])
   useEffect(() => {
@@ -71,6 +82,26 @@ export default function FreelanceHome() {
     if (!ok) { setResponse(prev); setRespondError(true) }
     setBusyId(null)
   }
+
+  // Spunta "pronto" o "caricato" su una riga: la si vede subito, il server la salva (transazione) e restituisce lo stato vero della
+  // riga; se non va a buon fine torna com'era e compare il motivo.
+  const toggleItem = async (eventId, itemId, field, value) => {
+    const it = state.data?.events.find(e => e.id === eventId)?.items.find(i => i.id === itemId)
+    if (!it || markBusy) return
+    const patch = p => setState(st => (st.data ? { data: { ...st.data, events: st.data.events.map(e => (e.id === eventId ? { ...e, items: e.items.map(i => (i.id === itemId ? { ...i, ...p } : i)) } : e)) } } : st))
+    const prev = { pronto: !!it.pronto, loaded: !!it.loaded }
+    setMarkBusy(`${itemId}:${field}`); setMarkError('')
+    patch(field === 'loaded' ? { loaded: value, ...(value ? { pronto: true } : {}) } : { pronto: value })
+    const r = await markItem(eventId, itemId, field, value)
+    if (r.ok) patch({ pronto: r.pronto, loaded: r.loaded })
+    else { patch(prev); setMarkError(r.code) }
+    setMarkBusy('')
+  }
+
+  const goTab = next => { setMarkError(''); setParams(next === 'calendar' ? {} : { view: next }) }
+  // Il nome salvato nelle impostazioni si vede subito anche nel saluto, senza rileggere tutto dal server
+  const onNameSaved = name => setState(st => (st.data ? { data: { ...st.data, me: { ...st.data.me, name } } } : st))
+  const openList = id => { setMarkError(''); setParams({ view: 'lists', event: id }); window.scrollTo(0, 0) }
 
   // Giorno → { events: [{ ev, shifts }], tasks: [] }
   const byDay = useMemo(() => {
@@ -106,16 +137,31 @@ export default function FreelanceHome() {
     )
   }
 
-  if (!compact) return <FreelanceDesktop data={state.data} byDay={byDay} respond={respond} busyId={busyId} respondError={respondError} />
+  const openEvent = openId ? state.data.events.find(e => e.id === openId) : null
+  const listProps = openEvent && { ev: openEvent, team: state.data.team, today: state.data.today, onBack: () => goTab('lists'), onRespond: respond, busyId, respondError, onToggleItem: toggleItem, markBusy, markError }
+
+  if (!compact) {
+    return (
+      <FreelanceDesktop data={state.data} byDay={byDay} respond={respond} busyId={busyId} respondError={respondError}
+        tab={tab} onTab={goTab} onOpenList={openList} day={deskDay} onDayChange={setDeskDay}>
+        {tab === 'lists' && (openEvent
+          ? <FreelanceListDetail {...listProps} wide />
+          : <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '24px 32px 48px' }}><FreelanceListIndex events={state.data.events} today={state.data.today} onOpen={openList} /></div>)}
+        {tab === 'settings' && <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '24px 32px 48px' }}><div style={{ maxWidth: 560, margin: '0 auto' }}><FreelanceSettings onNameSaved={onNameSaved} /></div></div>}
+      </FreelanceDesktop>
+    )
+  }
 
   const { me, team, today } = state.data
   const names = monthNames(lang)
   const initials = weekdayInitials(lang)
-  // Celle del mese, con la settimana che parte da lunedì
-  const first = new Date(cursor.year, cursor.month, 1)
-  const lead = (first.getDay() + 6) % 7
-  const daysInMonth = new Date(cursor.year, cursor.month + 1, 0).getDate()
-  const cells = [...Array.from({ length: lead }, () => null), ...Array.from({ length: daysInMonth }, (_, i) => dateStr(new Date(cursor.year, cursor.month, i + 1)))]
+  // Celle di un mese, con la settimana che parte da lunedì (funzione: trascinando si disegnano anche i mesi vicini)
+  const monthCells = (year, month) => {
+    const first = new Date(year, month, 1)
+    const lead = (first.getDay() + 6) % 7
+    const daysInMonth = new Date(year, month + 1, 0).getDate()
+    return [...Array.from({ length: lead }, () => null), ...Array.from({ length: daysInMonth }, (_, i) => dateStr(new Date(year, month, i + 1)))]
+  }
   const go = delta => setCursor(c => { const d = new Date(c.year, c.month + delta, 1); return { year: d.getFullYear(), month: d.getMonth() } })
   const anyEvent = Object.keys(byDay).length > 0
   const day = byDay[selected]
@@ -130,7 +176,9 @@ export default function FreelanceHome() {
     setTimeout(() => dayRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80)
   }
 
-  return shell(
+  if (openEvent) return <FreelanceListDetail {...listProps} wide={false} />
+
+  const header = (
     <>
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 20 }}>
         <div style={{ minWidth: 0 }}>
@@ -139,6 +187,15 @@ export default function FreelanceHome() {
         </div>
         <LogoutButton name={me.name} className="btn btn-secondary" style={{ padding: '9px 16px', fontSize: 13, flexShrink: 0 }} />
       </div>
+      <div style={{ marginBottom: 16 }}><FreelanceTabs tab={tab} onChange={goTab} stretch /></div>
+    </>
+  )
+  if (tab === 'lists') return shell(<>{header}<FreelanceListIndex events={state.data.events} today={today} onOpen={openList} /></>)
+  if (tab === 'settings') return shell(<>{header}<FreelanceSettings onNameSaved={onNameSaved} /></>)
+
+  return shell(
+    <>
+      {header}
 
       {pendingEvents.length > 0 && (
         <button type="button" className="btn-no-anim" onClick={goToPending}
@@ -157,7 +214,12 @@ export default function FreelanceHome() {
         </div>
         <div className="fl-grid">
           {initials.map((w, i) => <span key={i} style={{ ...label, padding: '2px 0 4px', textAlign: 'center' }}>{w}</span>)}
-          {cells.map((date, i) => {
+        </div>
+        <MonthPager monthKey={`${cursor.year}-${cursor.month}`} onPrev={() => go(-1)} onNext={() => go(1)} renderPage={offset => {
+          const pageMonth = new Date(cursor.year, cursor.month + offset, 1)
+          return (
+        <div className="fl-grid">
+          {monthCells(pageMonth.getFullYear(), pageMonth.getMonth()).map((date, i) => {
             if (!date) return <span key={`e${i}`} />
             const info = byDay[date]
             const isSel = date === selected, isToday = date === today
@@ -183,6 +245,8 @@ export default function FreelanceHome() {
             )
           })}
         </div>
+          )
+        }} />
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', padding: '12px 6px 0', fontSize: 11.5, fontWeight: 700, color: 'var(--c-ink2)' }}>
           {[['pending', RESPONSE_COLOR.pending, 'freelance.legendPending'], ['accepted', RESPONSE_COLOR.accepted, 'freelance.legendAccepted'], ['declined', RESPONSE_COLOR.declined, 'freelance.legendDeclined'], ['task', '#0066cc', 'freelance.legendTask']].map(([k, c, key]) => (
             <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 3, background: c }} />{t(key)}</span>
@@ -198,7 +262,7 @@ export default function FreelanceHome() {
           {respondError && <p role="alert" style={{ margin: '0 0 12px', fontSize: 13.5, fontWeight: 700, color: RESPONSE_COLOR.declined }}>{t('freelance.respondError')}</p>}
           {day.events.map(({ ev, shifts }) => (
             <AssignedEventCard key={ev.id} ev={ev} shifts={shifts} response={ev.response} busy={busyId === ev.id}
-              canRespond={lastDayOf(ev) >= today} onRespond={respond} calendarButtons />
+              canRespond={lastDayOf(ev) >= today} onRespond={respond} calendarButtons onOpenList={openList} />
           ))}
           {day.tasks.map(tk => (
             <div key={tk.id} style={{ ...card, padding: '12px 14px', marginBottom: 14 }}>

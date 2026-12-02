@@ -7,6 +7,31 @@
 // piccolo avviso di riserva quando non c'è nessuna voce nuova da mostrare).
 export const CHANGELOG = [
   {
+    version: '2026-12-02',
+    it: {
+      title: 'Novità di oggi',
+      items: [
+        'Freelance: nuova pagina "Liste di carico" fatta come quella dei magazzinieri (fasi Pronto e Carico, categorie, nota dell\'evento) con i dettagli dell\'evento accanto. Dal calendario si vede solo un\'anteprima della lista: per spuntare si apre la lista',
+        'Freelance: nuova scheda "Impostazioni" per cambiare nome, lingua, aspetto (chiaro, scuro, automatico), password e attivare le notifiche',
+        'Il calendario si trascina col dito, come in un\'app nativa: la griglia segue il dito e il mese vicino entra insieme. Vale per Freelance, admin, magazzinieri e Brasserie',
+        'Calcolo "Potenza e patch DMX" ora anche per magazzinieri e Freelance, dalla selezione degli oggetti nella lista di carico',
+        'Calendario del Freelance su computer: a tre colonne, nello stile del Calendario dell\'admin, con le barre degli eventi su più giorni',
+        'Lista di carico (admin): gli oggetti Extra ora cambiano stato (pronto, caricato, rientrato) anche con la selezione multipla',
+      ],
+    },
+    en: {
+      title: "Today's updates",
+      items: [
+        'Freelance: new "Load lists" page, built like the warehouse staff one (Ready and Loading phases, categories, event note) with the event details next to it. The calendar only shows a preview of the list: open the list to tick items',
+        'Freelance: new "Settings" tab to change name, language, appearance (light, dark, automatic), password and to turn on notifications',
+        'The calendar can be dragged with your finger, like a native app: the grid follows your finger and the neighbouring month slides in with it. Works for Freelance, admin, warehouse staff and Brasserie',
+        '"Power and DMX patch" calculation is now available to warehouse staff and Freelancers too, from the item selection in the load list',
+        'Freelance calendar on desktop: three columns in the style of the admin Calendar, with multi-day event bars',
+        'Load list (admin): Extra items now change status (ready, loaded, returned) with multi-select too',
+      ],
+    },
+  },
+  {
     version: '2026-11-28',
     it: {
       title: 'Novità di oggi',

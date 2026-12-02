@@ -8,7 +8,7 @@ import { Pin, User, Calendar, Wrench, Check, List, Clock } from '../components/I
 import { eventHoursLabel, phaseHoursLabel, isRentLastDay, endsAfterMidnight } from '../utils/assignmentTimes'
 import { assigneesOnDay } from '../utils/workerAssignment'
 import AssigneeAvatars from '../components/AssigneeAvatars'
-import { useSwipeMonth } from '../hooks/useSwipeMonth'
+import MonthPager from '../components/MonthPager'
 import { formatDate, capitalize } from '../utils/formatDate'
 import { useModalDrag } from '../hooks/useModalDrag'
 import { useModalScrollLock } from '../hooks/useModalScrollLock'
@@ -156,8 +156,6 @@ export default function WorkerCalendar() {
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [pendingRange])
 
-  const cells = getMonthGrid(cursor.year, cursor.month)
-
   const isAssignedToMe = (ev) => (ev.assignedWorkers || []).includes(user?.uid)
   const isUnavailable = (dStr) => unavailability.some(u => dStr >= u.startDate && dStr <= u.endDate)
 
@@ -222,7 +220,6 @@ export default function WorkerCalendar() {
   const goPrevMonth = () => setCursor(c => c.month === 0 ? { year: c.year - 1, month: 11 } : { year: c.year, month: c.month - 1 })
   const goNextMonth = () => setCursor(c => c.month === 11 ? { year: c.year + 1, month: 0 } : { year: c.year, month: c.month + 1 })
   const goToday = () => { setCursor({ year: today.getFullYear(), month: today.getMonth() }); setSelectedDate(todayStr) }
-  const swipeMonth = useSwipeMonth(goPrevMonth, goNextMonth)
 
   const startReportMode = () => {
     setReportMode(true)
@@ -486,7 +483,11 @@ export default function WorkerCalendar() {
           ))}
         </div>
 
-        <div key={`${cursor.year}-${cursor.month}`} className="cal-grid-swipe" {...swipeMonth} style={{ display:'grid', gridTemplateColumns:'repeat(7,1fr)' }}>
+        <MonthPager monthKey={`${cursor.year}-${cursor.month}`} onPrev={goPrevMonth} onNext={goNextMonth} renderPage={offset => {
+          const pageMonth = new Date(cursor.year, cursor.month + offset, 1)
+          const cells = getMonthGrid(pageMonth.getFullYear(), pageMonth.getMonth())
+          return (
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(7,1fr)' }}>
           {cells.map((cell, i) => {
             const isLastCol = i % 7 === 6
             const isLastRow = Math.floor(i / 7) === Math.ceil(cells.length / 7) - 1
@@ -630,6 +631,8 @@ export default function WorkerCalendar() {
             )
           })}
         </div>
+          )
+        }} />
         </div>
 
         <div style={{ display:'flex', gap:14, marginTop:14, padding:'0 16px', flexWrap:'wrap' }}>
