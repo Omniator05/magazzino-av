@@ -12,6 +12,7 @@ import { User, Calendar, Box, Check, Trash } from '../components/Icon'
 import LogoutButton from '../components/LogoutButton'
 import { formatDate } from '../utils/formatDate'
 import { deleteTeamCascade } from '../utils/superAdminDelete'
+import { matchesSearch } from '../utils/search'
 
 const ROLE_BADGE = {
   'admin':                  { bg:'rgba(37,99,235,0.10)',  color:'#2563eb', border:'rgba(37,99,235,0.22)' },
@@ -147,7 +148,7 @@ export default function SuperAdmin() {
 
   const membersOf = (teamId) => profiles.filter(p => p.teamId === teamId)
   const filteredTeams = search.trim()
-    ? teams.filter(tm => tm.name?.toLowerCase().includes(search.trim().toLowerCase()))
+    ? teams.filter(tm => matchesSearch(search, tm.name))
     : teams
 
   return (

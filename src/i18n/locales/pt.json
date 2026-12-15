@@ -851,7 +851,9 @@
     "pasteNothing": "Os artigos copiados já não existem no armazém.",
     "pasteSkipped": "{{count}} artigos já não existem no armazém e foram ignorados.",
     "pasteCountItems": "{{count}} artigos",
-    "moveToList": "Mover para lista"
+    "moveToList": "Mover para lista",
+    "alreadySelectedBadge": "Já selecionado · {{qty}}",
+    "alreadyInListBadge": "Já na lista · {{qty}}"
   },
   "eventSummary": {
     "timeLabel": "Horário",

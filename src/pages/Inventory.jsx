@@ -37,6 +37,7 @@ import DeadlinesField from '../components/DeadlinesField'
 import { syncDeadlineEvents } from '../utils/deadlines'
 import { addIssue, removeIssueById, dropLastIssue, trimIssues, sortedIssues, countIssues } from '../utils/itemIssues'
 import { useInventoryViewCarry, CARRIED_FILTERS } from '../hooks/useInventoryViewCarry'
+import { matchesSearch } from '../utils/search'
 
 // Colori pallino per la sezione Cronologia (dettaglio oggetto) — stessa
 // mappa azione→colore usata nel modale modifica riga di EventDetail.jsx.
@@ -657,11 +658,7 @@ export default function Inventory() {
   }, [pendingDetailId, items])
 
   const filtered = items.filter(i => {
-    const matchSearch = !search ||
-      i.name?.toLowerCase().includes(search.toLowerCase()) ||
-      i.category?.toLowerCase().includes(search.toLowerCase()) ||
-      i.brand?.toLowerCase().includes(search.toLowerCase())
-    if (!matchSearch) return false
+    if (!matchesSearch(search, i.name, i.category, i.brand)) return false
     if (activeFilter === 'out')     return (i.availableQty ?? i.totalQty) < i.totalQty && !(i.brokenQty > 0)
     if (activeFilter === 'broken')  return (i.brokenQty || 0) > 0
     if (activeFilter === 'defect')  return (i.defectQty || 0) > 0
@@ -698,7 +695,7 @@ export default function Inventory() {
 
   const advancedFiltered = filtered.filter(i => {
     if (filterCategory && i.category !== filterCategory) return false
-    if (filterLocation && !(i.location || '').toLowerCase().includes(filterLocation.trim().toLowerCase())) return false
+    if (filterLocation && !matchesSearch(filterLocation, i.location)) return false
     if (filterKitOnly && !i.isBundle) return false
     return true
   })
@@ -1844,7 +1841,7 @@ function KitSheet({ mode, drag, t, items, selfId, form, setForm, components, set
   const miniBtn = { width:34, height:34, borderRadius:9, background:'var(--c-surface)', color:'var(--c-ink)', fontSize:18, fontWeight:700, display:'flex', alignItems:'center', justifyContent:'center', boxShadow:'0 1px 2px rgba(0,0,0,0.08)', flexShrink:0 }
   const card = { border:'1px solid var(--c-line)', borderRadius:14, background:'var(--c-alt)', overflow:'hidden' }
   const candidates = items.filter(i => !i.isBundle && !components.some(c => c.itemId === i.id))
-    .filter(i => !search || i.name?.toLowerCase().includes(search.toLowerCase()))
+    .filter(i => matchesSearch(search, i.name))
 
   return (
     <div className={`modal-overlay rc-drawer-overlay${drag.closing ? ' closing' : ''}`} onClick={e => { if (e.target === e.currentTarget) drag.close() }}>

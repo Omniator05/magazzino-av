@@ -13,6 +13,7 @@ import { List } from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import { useCategories } from '../hooks/useCategories'
 import FabButton from '../components/FabButton'
+import { matchesSearch } from '../utils/search'
 
 export default function Templates() {
   const { t } = useTranslation()
@@ -92,7 +93,7 @@ export default function Templates() {
 
   const notInTemplate = items.filter(i =>
     !components.some(c => c.id === i.id) &&
-    (!search || i.name?.toLowerCase().includes(search.toLowerCase()) || i.category?.toLowerCase().includes(search.toLowerCase()))
+    matchesSearch(search, i.name, i.category)
   )
 
   return (

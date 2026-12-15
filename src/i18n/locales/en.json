@@ -851,7 +851,9 @@
     "pasteNothing": "The copied items no longer exist in the warehouse.",
     "pasteSkipped": "{{count}} items no longer exist in the warehouse and were skipped.",
     "pasteCountItems": "{{count}} items",
-    "moveToList": "Move to list"
+    "moveToList": "Move to list",
+    "alreadySelectedBadge": "Already selected · {{qty}}",
+    "alreadyInListBadge": "Already in list · {{qty}}"
   },
   "eventSummary": {
     "timeLabel": "Time",

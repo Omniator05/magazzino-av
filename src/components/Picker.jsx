@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { Check, Search } from './Icon'
+import { matchesSearch } from '../utils/search'
 
 const ChevronDown = () => (
   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -23,7 +24,7 @@ export default function Picker({ value, onChange, options, placeholder, ariaLabe
   const searchRef = useRef(null)
   const selected = options.find(o => o.value === value)
   const visibleOptions = searchable && query.trim()
-    ? options.filter(o => o.label.toLowerCase().includes(query.trim().toLowerCase()))
+    ? options.filter(o => matchesSearch(query, o.label))
     : options
 
   useEffect(() => {

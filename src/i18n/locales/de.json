@@ -851,7 +851,9 @@
     "pasteNothing": "Die kopierten Artikel existieren im Lager nicht mehr.",
     "pasteSkipped": "{{count}} Artikel existieren im Lager nicht mehr und wurden übersprungen.",
     "pasteCountItems": "{{count}} Artikel",
-    "moveToList": "In Liste verschieben"
+    "moveToList": "In Liste verschieben",
+    "alreadySelectedBadge": "Schon ausgewählt · {{qty}}",
+    "alreadyInListBadge": "Schon in der Liste · {{qty}}"
   },
   "eventSummary": {
     "timeLabel": "Zeit",

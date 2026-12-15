@@ -232,10 +232,13 @@ async function syncInventory(db, { catalogItemId, isBundle, category, qty, sign 
 async function markItem(req, res, { db, teamId, uid, profile }) {
   if (profile.role !== 'freelance') return res.status(403).json({ error: 'Solo per account Freelance' })
   const eventId = String(req.body?.eventId || '')
-  const itemId = String(req.body?.itemId || '')
+  // Più righe insieme = una riga unita di "Tutte le liste" (stesso oggetto in liste diverse). `itemId` da solo resta
+  // valido per chi ha ancora in memoria la versione precedente dell'app.
+  const asked = Array.isArray(req.body?.itemIds) ? req.body.itemIds : [req.body?.itemId]
+  const itemIds = [...new Set(asked.map(v => String(v || '')).filter(Boolean))]
   const field = req.body?.field
   const value = req.body?.value
-  if (!eventId || !itemId || !['pronto', 'loaded'].includes(field) || typeof value !== 'boolean') return res.status(400).json({ error: 'Dati mancanti' })
+  if (!eventId || !itemIds.length || itemIds.length > 50 || !['pronto', 'loaded'].includes(field) || typeof value !== 'boolean') return res.status(400).json({ error: 'Dati mancanti' })
 
   const team = (await db.collection('teams').doc(teamId).get()).data() || {}
   if (!teamIsPro(team)) return res.status(402).json({ error: 'Funzione non disponibile per questo piano', code: 'plan' })
@@ -248,40 +251,45 @@ async function markItem(req, res, { db, teamId, uid, profile }) {
   if (!inMarkWindow(event)) return res.status(403).json({ error: 'Puoi segnarlo dal giorno prima dell\'evento', code: 'out_of_window' })
 
   // Spuntare qualcosa che in magazzino non c'è (tutto fuori o rotto) lo decide un magazziniere, non il Freelance
-  const row0 = (event.items || []).find(i => i.id === itemId)
-  if (!row0) return res.status(404).json({ error: 'Oggetto non trovato' })
-  if (value && !row0.isExtra) {
-    const cat = await db.collection('items').doc(row0.itemRef || row0.id).get()
-    if (cat.exists && (cat.data().availableQty ?? cat.data().totalQty ?? 0) <= 0) {
-      return res.status(409).json({ error: 'Non disponibile in magazzino', code: 'stock' })
+  const rows0 = itemIds.map(id => (event.items || []).find(i => i.id === id))
+  if (rows0.some(r => !r)) return res.status(404).json({ error: 'Oggetto non trovato' })
+  if (value) {
+    for (const catalogId of new Set(rows0.filter(r => !r.isExtra).map(r => r.itemRef || r.id))) {
+      const cat = await db.collection('items').doc(catalogId).get()
+      if (cat.exists && (cat.data().availableQty ?? cat.data().totalQty ?? 0) <= 0) {
+        return res.status(409).json({ error: 'Non disponibile in magazzino', code: 'stock' })
+      }
     }
   }
 
+  // Il carico implica pronto; togliendo una spunta si azzerano i pezzi già scansionati per quella fase (come le spunte a mano)
+  const mark = row => (field === 'pronto'
+    ? { ...row, pronto: value, ...(!value ? { scannedInstances: { ...(row.scannedInstances || {}), pronto: [] }, scannedCount: { ...(row.scannedCount || {}), pronto: 0 } } : {}) }
+    : { ...row, loaded: value, ...(value ? { pronto: true } : { scannedInstances: { ...(row.scannedInstances || {}), load: [] }, scannedCount: { ...(row.scannedCount || {}), load: 0 } }) })
+
+  // Tutte insieme o nessuna: se una riga non si può toccare, la riga unita resta com'è
   let outcome = null
   await db.runTransaction(async tx => {
     const snap = await tx.get(eventRef)
     const items = snap.data()?.items || []
-    const row = items.find(i => i.id === itemId)
-    if (!row) { outcome = { code: 'missing' }; return }
-    if (row.returned) { outcome = { code: 'returned' }; return }
-    if (field === 'pronto' && !value && row.loaded) { outcome = { code: 'loaded' }; return }
-    if (!!row[field] === value) { outcome = { unchanged: true, row }; return }
-    const next = field === 'pronto'
-      ? { ...row, pronto: value, ...(!value ? { scannedInstances: { ...(row.scannedInstances || {}), pronto: [] }, scannedCount: { ...(row.scannedCount || {}), pronto: 0 } } : {}) }
-      // Il carico implica pronto; togliendolo si azzerano i pezzi già scansionati per il carico (come le spunte a mano)
-      : { ...row, loaded: value, ...(value ? { pronto: true } : { scannedInstances: { ...(row.scannedInstances || {}), load: [] }, scannedCount: { ...(row.scannedCount || {}), load: 0 } }) }
-    tx.update(eventRef, { items: items.map(i => (i.id === itemId ? next : i)) })
-    outcome = { changed: true, row: next }
+    const rows = itemIds.map(id => items.find(i => i.id === id))
+    if (rows.some(r => !r)) { outcome = { code: 'missing' }; return }
+    if (rows.some(r => r.returned)) { outcome = { code: 'returned' }; return }
+    if (field === 'pronto' && !value && rows.some(r => r.loaded)) { outcome = { code: 'loaded' }; return }
+    const changed = rows.filter(r => !!r[field] !== value).map(mark)
+    const byId = new Map(changed.map(r => [r.id, r]))
+    if (changed.length) tx.update(eventRef, { items: items.map(i => byId.get(i.id) || i) })
+    outcome = { changed, rows: rows.map(r => byId.get(r.id) || r) }
   })
   if (outcome.code === 'missing') return res.status(404).json({ error: 'Oggetto non trovato' })
   if (outcome.code === 'returned') return res.status(409).json({ error: 'Già rientrato', code: 'returned' })
   if (outcome.code === 'loaded') return res.status(409).json({ error: 'È già caricato', code: 'loaded' })
-  const row = outcome.row
-  if (outcome.changed) {
+  // Una riga alla volta: due righe dello stesso articolo aggiornano la stessa giacenza
+  for (const row of outcome.changed) {
     if (field === 'loaded') await syncInventory(db, { catalogItemId: row.itemRef || row.id, isBundle: row.isBundle, category: row.category, qty: row.qty, sign: value ? -1 : 1 })
     try {
       await db.collection('itemActivity').add({
-        teamId, eventId, eventName: event.name || '', itemId, itemName: row.name || '',
+        teamId, eventId, eventName: event.name || '', itemId: row.id, itemName: row.name || '',
         catalogItemId: row.isExtra ? null : (row.itemRef || row.id), listId: row.listId || 'main',
         action: field === 'pronto' ? (value ? 'pronto' : 'unpronto') : (value ? 'loaded' : 'unloaded'),
         userId: uid, userName: profile.name || profile.username || null,
@@ -289,7 +297,8 @@ async function markItem(req, res, { db, teamId, uid, profile }) {
       })
     } catch (e) { console.warn('[freelance-item] registro:', e.message) }
   }
-  return res.status(200).json({ ok: true, pronto: !!row.pronto, loaded: !!row.loaded })
+  const rows = outcome.rows.map(r => ({ id: r.id, pronto: !!r.pronto, loaded: !!r.loaded }))
+  return res.status(200).json({ ok: true, pronto: rows[0].pronto, loaded: rows[0].loaded, rows })
 }
 
 // ── Potenza e patch DMX ─────────────────────────────────────────────────────────────────────────────────────────────

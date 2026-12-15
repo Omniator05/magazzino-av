@@ -851,7 +851,9 @@
     "pasteNothing": "Gli oggetti copiati non esistono più in magazzino.",
     "pasteSkipped": "{{count}} oggetti non esistono più in magazzino e sono stati saltati.",
     "pasteCountItems": "{{count}} oggetti",
-    "moveToList": "Sposta in lista"
+    "moveToList": "Sposta in lista",
+    "alreadySelectedBadge": "Già selezionato · {{qty}}",
+    "alreadyInListBadge": "Già in lista · {{qty}}"
   },
   "eventSummary": {
     "timeLabel": "Orario",

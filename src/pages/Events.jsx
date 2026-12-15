@@ -25,6 +25,7 @@ import CreateEventFlow from '../components/CreateEventFlow'
 import { listProgress } from '../utils/listProgress'
 import { EventDetailPage as EventDetail } from '../utils/lazyPages'
 import { useIsMobile } from '../hooks/useIsMobile'
+import { matchesSearch } from '../utils/search'
 
 const EVENT_CAP = 5
 
@@ -532,10 +533,7 @@ export default function Events() {
   const isSearchable = e => !e.isDeadlineReminder && !e.archived && (e.type === 'installation' || (isActive(e) && !isWrappedToday(e)))
   const searchResults = search.trim()
     ? events.filter(e =>
-        isSearchable(e) && (
-          e.name?.toLowerCase().includes(search.toLowerCase()) ||
-          e.location?.toLowerCase().includes(search.toLowerCase())
-        )
+        isSearchable(e) && matchesSearch(search, e.name, e.location)
       )
     : []
 

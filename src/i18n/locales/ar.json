@@ -975,7 +975,9 @@
     "templateItemCount_two": "{{count}} أصناف",
     "templateItemCount_few": "{{count}} أصناف",
     "templateItemCount_many": "{{count}} أصناف",
-    "moveToList": "نقل إلى قائمة"
+    "moveToList": "نقل إلى قائمة",
+    "alreadySelectedBadge": "محدد بالفعل · {{qty}}",
+    "alreadyInListBadge": "موجود في القائمة · {{qty}}"
   },
   "eventSummary": {
     "timeLabel": "الوقت",

@@ -36,6 +36,7 @@ import { linkedAdditionsFor } from '../utils/linkedItems'
 import { MAIN_LIST_ID, rowListId, getEventLists, hasMultipleLists, newListId, listRowId, moveRowToList } from '../utils/eventLists'
 import { isProPlan, FREE_LIMITS, promptLimitReached } from '../utils/planLimits'
 import { useCategories } from '../hooks/useCategories'
+import { matchesSearch } from '../utils/search'
 import JSZip from 'jszip'
 
 // Ultima notifica "lista aggiornata" inviata, per evento (vedi
@@ -156,6 +157,9 @@ export default function EventDetail({ embeddedId = null, onClose = null, onOpenF
   const [showTemplatePicker, setShowTemplatePicker] = useState(false)
   const templatePickerDrag = useModalDrag(() => setShowTemplatePicker(false))
   const [search, setSearch] = useState('')
+  // Modal di aggiunta: un oggetto appena scelto sparisce dall'elenco; cercandolo di nuovo ricompare segnato
+  // "già selezionato". Qui si ricorda cosa era nel carrello quando la ricerca è cambiata l'ultima volta.
+  const [pickedBeforeSearch, setPickedBeforeSearch] = useState(() => new Set())
   const [showEventNotes, setShowEventNotes] = useState(false)
   // Ricerca nella lista di carico già presente (diversa da "search" sopra,
   // che è quella nel catalogo del modale "aggiungi oggetto") — sempre
@@ -1296,11 +1300,18 @@ export default function EventDetail({ embeddedId = null, onClose = null, onOpenF
     !cart.some(c => c.id === i.id) &&
     !targetListItems.some(e => (e.itemRef || e.id) === i.id)
   )
-  const filtered = notInCart.filter(i =>
-    i.name?.toLowerCase().includes(search.toLowerCase()) ||
-    i.category?.toLowerCase().includes(search.toLowerCase()) ||
-    i.brand?.toLowerCase().includes(search.toLowerCase())
-  )
+  // Quanti ce ne sono già nella lista di destinazione, per oggetto
+  const inListQty = targetListItems.reduce((map, e) => map.set(e.itemRef || e.id, (map.get(e.itemRef || e.id) || 0) + (e.qty || 1)), new Map())
+  // Senza ricerca si vedono solo quelli da aggiungere. Cercando compaiono anche quelli già in lista o già
+  // selezionati (di un altro colore), così non sembra che in magazzino non esistano.
+  const filtered = (search
+    ? allItems.filter(i => !cart.some(c => c.id === i.id) || pickedBeforeSearch.has(i.id))
+    : notInCart
+  ).filter(i => matchesSearch(search, i.name, i.category, i.brand))
+  const changeSearch = value => {
+    setSearch(value)
+    setPickedBeforeSearch(new Set(cart.map(c => c.id)))
+  }
 
   // Suggerimenti intelligenti: frequenza + co-occorrenza con articoli già in
   // lista/carrello, ma senza "impilare" doppioni della stessa categoria (es.
@@ -1533,7 +1544,7 @@ export default function EventDetail({ embeddedId = null, onClose = null, onOpenF
   // Ordine dei gruppi: Kit, le categorie della squadra, righe Extra, e Altro per ultimo.
   const CAT_ORDER = ['Kit', ...catNames.filter(n => n !== 'Altro'), 'Extra', 'Altro']
   const filteredEventItems = itemListSearch.trim()
-    ? eventItems.filter(i => i.name?.toLowerCase().includes(itemListSearch.trim().toLowerCase()))
+    ? eventItems.filter(i => matchesSearch(itemListSearch, i.name))
     : eventItems
   // Raggruppa le righe di UNA lista per categoria, nell'ordine di CAT_ORDER
   // — unica fonte per sia il rendering (renderGroupedItems) sia l'ordine
@@ -2444,7 +2455,7 @@ export default function EventDetail({ embeddedId = null, onClose = null, onOpenF
               <div style={{ position:'relative' }}>
                 <input
                   value={search}
-                  onChange={e => setSearch(e.target.value)}
+                  onChange={e => changeSearch(e.target.value)}
                   placeholder={t('inventory.searchPlaceholder')}
                   aria-label={t('inventory.searchPlaceholder')}
                   style={{ paddingLeft:36 }}
@@ -2453,7 +2464,7 @@ export default function EventDetail({ embeddedId = null, onClose = null, onOpenF
                   <path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>
                 </svg>
                 {search && (
-                  <button onClick={() => setSearch('')} aria-label={t('eventDetail.clearSearchAria')} style={{ position:'absolute', right:10, top:'50%', transform:'translateY(-50%)', background:'var(--card2)', borderRadius:'50%', width:20, height:20, fontSize:12, color:'var(--text2)', display:'flex', alignItems:'center', justifyContent:'center' }}>✕</button>
+                  <button onClick={() => changeSearch('')} aria-label={t('eventDetail.clearSearchAria')} style={{ position:'absolute', right:10, top:'50%', transform:'translateY(-50%)', background:'var(--card2)', borderRadius:'50%', width:20, height:20, fontSize:12, color:'var(--text2)', display:'flex', alignItems:'center', justifyContent:'center' }}>✕</button>
                 )}
               </div>
               {/* Lista di destinazione — solo se l'evento ha più liste.
@@ -2571,6 +2582,7 @@ export default function EventDetail({ embeddedId = null, onClose = null, onOpenF
                     icon={iconOf(item.category)}
                     inCart={cart.some(c => c.id === item.id)}
                     cartQty={cart.find(c => c.id === item.id)?.qty}
+                    inListQty={inListQty.get(item.id)}
                   />
                 ))
               }
@@ -2985,7 +2997,9 @@ function QtyInput({ value, max, onChange, wrapStyle, ...rest }) {
   )
 }
 
-function AddItemRow({ item, onAdd, icon, inCart, cartQty }) {
+// inCart = scelto adesso (la quantità si può ancora cambiare); inListQty = già nella lista di destinazione
+// (non si riaggiunge). In entrambi i casi la riga è colorata e lo dice a parole.
+function AddItemRow({ item, onAdd, icon, inCart, cartQty, inListQty = 0 }) {
   const { t } = useTranslation()
   const [qty, setQty] = useState(cartQty || 1)
   // Tetto = quantità TOTALE in magazzino, non quella disponibile ora: la
@@ -3003,11 +3017,16 @@ function AddItemRow({ item, onAdd, icon, inCart, cartQty }) {
   }
 
   return (
-    <div className="item-row" style={{ padding:'12px 16px', background: inCart ? 'rgba(105,240,174,0.05)' : 'transparent', borderLeft: inCart ? '3px solid var(--green)' : '3px solid transparent' }}>
+    <div className="item-row" style={{ padding:'12px 16px', background: inCart || inListQty > 0 ? 'rgba(26,158,92,0.13)' : 'transparent', borderLeft: inCart || inListQty > 0 ? '3px solid var(--green)' : '3px solid transparent' }}>
       <div className="item-icon" style={{ fontSize:18, flexShrink:0 }}>{icon}</div>
       <div style={{ flex:1, minWidth:0 }}>
         <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:2, flexWrap:'wrap' }}>
           <p style={{ fontWeight:700, fontSize:14 }}>{item.name}</p>
+          {(inCart || inListQty > 0) && (
+            <span style={{ background:'var(--green)', color:'#fff', borderRadius:6, padding:'2px 7px', fontSize:10.5, fontWeight:800, whiteSpace:'nowrap' }}>
+              {inCart ? t('eventDetail.alreadySelectedBadge', { qty: cartQty }) : t('eventDetail.alreadyInListBadge', { qty: inListQty })}
+            </span>
+          )}
           {/* Un solo badge, come nell'elenco Magazzino (Inventory.jsx): isBundle
               è l'unico flag che un kit riceve davvero oggi (isKit/kitSize sono
               di un vecchio sistema più semplice, mai più scritto da nessuna
@@ -3033,7 +3052,7 @@ function AddItemRow({ item, onAdd, icon, inCart, cartQty }) {
           </div>
         )}
       </div>
-      <div style={{ display:'flex', alignItems:'center', gap:8, flexShrink:0 }}>
+      {inListQty > 0 && !inCart ? null : <div style={{ display:'flex', alignItems:'center', gap:8, flexShrink:0 }}>
         <div className="qty-ctrl">
           <button onClick={() => { const q = Math.max(1, qty-1); setQty(q); if (inCart) onAdd(item, q) }}>−</button>
           <QtyInput value={qty} max={max} aria-label={t('eventDetail.qtyInputAria')}
@@ -3051,7 +3070,7 @@ function AddItemRow({ item, onAdd, icon, inCart, cartQty }) {
         >
           {inCart ? <Check size={16} /> : <Plus size={18} />}
         </button>
-      </div>
+      </div>}
     </div>
   )
 }

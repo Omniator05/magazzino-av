@@ -10,6 +10,7 @@ import FreelanceSettings from '../components/FreelanceSettings'
 import { FreelanceTabs, FreelanceListIndex, FreelanceListDetail } from '../components/FreelanceLists'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { fetchFreelanceView, respondToEvent, markItem } from '../utils/freelance'
+import { applyGroupChange } from '../utils/mergeRows'
 import { formatDate, capitalize, monthNames, weekdayInitials } from '../utils/formatDate'
 
 // Home di un account Freelance (personale esterno con login): un calendario del mese, vuoto tranne i giorni in cui è
@@ -85,16 +86,17 @@ export default function FreelanceHome() {
 
   // Spunta "pronto" o "caricato" su una riga: la si vede subito, il server la salva (transazione) e restituisce lo stato vero della
   // riga; se non va a buon fine torna com'era e compare il motivo.
-  const toggleItem = async (eventId, itemId, field, value) => {
-    const it = state.data?.events.find(e => e.id === eventId)?.items.find(i => i.id === itemId)
-    if (!it || markBusy) return
-    const patch = p => setState(st => (st.data ? { data: { ...st.data, events: st.data.events.map(e => (e.id === eventId ? { ...e, items: e.items.map(i => (i.id === itemId ? { ...i, ...p } : i)) } : e)) } } : st))
-    const prev = { pronto: !!it.pronto, loaded: !!it.loaded }
-    setMarkBusy(`${itemId}:${field}`); setMarkError('')
-    patch(field === 'loaded' ? { loaded: value, ...(value ? { pronto: true } : {}) } : { pronto: value })
-    const r = await markItem(eventId, itemId, field, value)
-    if (r.ok) patch({ pronto: r.pronto, loaded: r.loaded })
-    else { patch(prev); setMarkError(r.code) }
+  const toggleItem = async (eventId, itemIds, field, value) => {
+    const items = state.data?.events.find(e => e.id === eventId)?.items || []
+    const before = items.filter(i => itemIds.includes(i.id))
+    if (!before.length || markBusy) return
+    // `rows`: id → riga com'è da mostrare adesso
+    const patch = rows => setState(st => (st.data ? { data: { ...st.data, events: st.data.events.map(e => (e.id === eventId ? { ...e, items: e.items.map(i => (rows.has(i.id) ? { ...i, ...rows.get(i.id) } : i)) } : e)) } } : st))
+    setMarkBusy(`${itemIds[0]}:${field}`); setMarkError('')
+    patch(new Map(applyGroupChange(before, itemIds, field, value).items.map(i => [i.id, i])))
+    const r = await markItem(eventId, itemIds, field, value)
+    if (r.ok) patch(new Map(r.rows.map(row => [row.id, { pronto: row.pronto, loaded: row.loaded }])))
+    else { patch(new Map(before.map(i => [i.id, i]))); setMarkError(r.code) }
     setMarkBusy('')
   }
 

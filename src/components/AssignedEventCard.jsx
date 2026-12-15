@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { formatDate, capitalize } from '../utils/formatDate'
 import { googleCalendarUrl } from '../utils/calendarExport'
 import { fetchCalendarFeedUrl } from '../utils/freelance'
+import { mergeEqualRows, lineProgress } from '../utils/mergeRows'
 
 // Card di un evento assegnato a una persona esterna (Freelance con account): titolo,
 // date e luogo, note e un'anteprima in sola lettura della lista di carico. Usata da FreelanceHome e FreelanceDesktop.
@@ -22,7 +23,10 @@ export default function AssignedEventCard({ ev, shifts = [], response = null, on
   const { t, i18n } = useTranslation()
   const lang = i18n.language
   const fmt = (d, o) => capitalize(formatDate(`${d}T12:00:00`, o, lang))
-  const rows = ev.items
+  // Con più liste, anteprima e contatori uniscono gli oggetti ripetuti, come la pagina della lista
+  const multiList = (ev.lists?.length || 0) > 1
+  const rows = multiList ? mergeEqualRows(ev.items || []) : ev.items
+  const progress = field => (multiList ? lineProgress(ev.items, field) : { done: rows.filter(i => i[field]).length, total: rows.length })
   const range = ev.dateEnd && ev.dateEnd > ev.date
     ? `${fmt(ev.date, { day: 'numeric', month: 'long' })} → ${fmt(ev.dateEnd, { day: 'numeric', month: 'long' })}`
     : fmt(ev.date, { weekday: 'long', day: 'numeric', month: 'long' })
@@ -120,9 +124,9 @@ export default function AssignedEventCard({ ev, shifts = [], response = null, on
           ) : (
             <>
               <p style={{ margin: 0, padding: '0 14px 8px', fontSize: 12, fontWeight: 700, color: 'var(--c-ink2)' }}>
-                <span style={{ color: '#059669' }}>{t('freelance.progressReady', { done: rows.filter(i => i.pronto).length, total: rows.length })}</span>
+                <span style={{ color: '#059669' }}>{t('freelance.progressReady', progress('pronto'))}</span>
                 {' · '}
-                <span style={{ color: '#d97706' }}>{t('freelance.progressLoaded', { done: rows.filter(i => i.loaded).length, total: rows.length })}</span>
+                <span style={{ color: '#d97706' }}>{t('freelance.progressLoaded', progress('loaded'))}</span>
               </p>
               {rows.slice(0, PREVIEW_ROWS).map(i => (
                 <div key={i.id} style={{ display: 'flex', alignItems: 'baseline', gap: 10, padding: '7px 14px', borderTop: '1px solid var(--c-line)' }}>

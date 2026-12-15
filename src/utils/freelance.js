@@ -68,8 +68,9 @@ export async function fetchCalendarFeedUrl() {
 // Spunta "pronto" o "caricato" su una riga della lista di carico (`field`: 'pronto' | 'loaded', `value`: true/false).
 // Ritorna { ok: true, pronto, loaded } con lo stato definitivo della riga, oppure { ok: false, code } (es. 'stock' = non disponibile
 // in magazzino, 'returned' = già rientrato, 'loaded' = è già caricato, 'not_accepted' / 'out_of_window' = non ancora possibile).
-export async function markItem(eventId, itemId, field, value) {
-  const d = demo(); if (d) return (await d).markItem(eventId, itemId, field, value)
+// `itemIds`: una riga, oppure tutte quelle di una riga unita (stesso oggetto in più liste). `rows` = come sono rimaste.
+export async function markItem(eventId, itemIds, field, value) {
+  const d = demo(); if (d) return (await d).markItem(eventId, itemIds, field, value)
   try {
     const user = auth.currentUser
     if (!user) return { ok: false, code: 'error' }
@@ -77,10 +78,10 @@ export async function markItem(eventId, itemId, field, value) {
     const res = await fetch('/api/push', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-      body: JSON.stringify({ action: 'freelance-item', eventId, itemId, field, value }),
+      body: JSON.stringify({ action: 'freelance-item', eventId, itemId: itemIds[0], itemIds, field, value }),
     })
     const data = await res.json().catch(() => ({}))
-    return res.ok ? { ok: true, pronto: !!data.pronto, loaded: !!data.loaded } : { ok: false, code: data.code || 'error' }
+    return res.ok ? { ok: true, rows: data.rows || [] } : { ok: false, code: data.code || 'error' }
   } catch {
     return { ok: false, code: 'error' }
   }

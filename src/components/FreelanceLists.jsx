@@ -6,6 +6,8 @@ import { fetchPowerData } from '../utils/freelance'
 import { Check, Truck } from './Icon'
 import { formatDate, capitalize } from '../utils/formatDate'
 import { resolveCategories, iconFor } from '../utils/categories'
+import { matchesSearch } from '../utils/search'
+import { mergeEqualRows, memberIds, lineProgress, mergedLabels } from '../utils/mergeRows'
 
 // Liste di carico del Freelance: l'elenco dei suoi eventi in arrivo (con quanto è già pronto / caricato) e la pagina di
 // una lista, fatta come quella dei magazzinieri (WorkerScanner.jsx): selettore delle fasi, riquadro di quanti ne mancano,
@@ -16,6 +18,7 @@ const PHASES = [
   { field: 'pronto', color: '#059669', progress: 'freelance.progressReady' },
   { field: 'loaded', color: '#d97706', progress: 'freelance.progressLoaded' },
 ]
+const ALL_LISTS = '__all__'
 const lastDayOf = ev => (ev.dateEnd && ev.dateEnd >= ev.date ? ev.dateEnd : ev.date)
 const label = { margin: 0, fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--c-ink3)' }
 const panel = { background: 'var(--c-surface)', border: '1px solid var(--c-line)', borderRadius: 16, overflow: 'hidden' }
@@ -50,9 +53,10 @@ export function FreelanceListIndex({ events, today, onOpen }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))', gap: 12 }}>
       {upcoming.map(ev => {
-        const total = ev.items.length
-        const ready = ev.items.filter(i => i.pronto).length
-        const loaded = ev.items.filter(i => i.loaded).length
+        // Stessi numeri della pagina della lista: con più liste un oggetto ripetuto conta una volta
+        const count = field => (ev.lists.length > 1 ? lineProgress(ev.items, field) : { total: ev.items.length, done: ev.items.filter(i => i[field]).length })
+        const { total, done: ready } = count('pronto')
+        const loaded = count('loaded').done
         const state = ev.response || 'pending'
         const stateKey = { pending: 'freelance.legendPending', accepted: 'freelance.legendAccepted', declined: 'freelance.legendDeclined' }[state]
         return (
@@ -101,12 +105,12 @@ function ItemRow({ ev, item, phase, iconOf, onToggleItem, markBusy, selecting, s
   const done = !!item[phase]
   const locked = !ev.canMark || !!markBusy
   const busy = field => markBusy === `${item.id}:${field}`
-  const toggle = field => onToggleItem(ev.id, item.id, field, !item[field])
+  const toggle = field => onToggleItem(ev.id, memberIds(item), field, !item[field])
   return (
     <div style={{ borderBottom: '1px solid var(--border)', background: selecting && selected ? 'rgba(216,56,63,0.06)' : 'transparent' }}>
       <div role={selecting ? 'checkbox' : undefined} aria-checked={selecting ? selected : undefined} tabIndex={selecting ? 0 : undefined}
-        onClick={selecting ? () => onSelect(item.id) : undefined}
-        onKeyDown={selecting ? e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); onSelect(item.id) } } : undefined}
+        onClick={selecting ? () => onSelect(memberIds(item)) : undefined}
+        onKeyDown={selecting ? e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); onSelect(memberIds(item)) } } : undefined}
         style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 16px', cursor: selecting ? 'pointer' : 'default' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0, opacity: done && !selecting ? 0.45 : 1, transition: 'opacity 0.3s' }}>
           {selecting && <span aria-hidden="true" style={checkbox(selected)}>{selected ? '✓' : ''}</span>}
@@ -126,6 +130,7 @@ function ItemRow({ ev, item, phase, iconOf, onToggleItem, markBusy, selecting, s
               <span style={{ fontWeight: 900, fontSize: 20, color: 'var(--text)', lineHeight: 1 }}>{item.qty || 1}</span>
               <span style={{ fontSize: 12, color: 'var(--text2)', fontWeight: 500 }}>{t('workerScanner.piecesUnit')}</span>
             </div>
+            {item._breakdown && <p style={{ color: 'var(--text2)', fontSize: 11.5, fontWeight: 600, margin: '2px 0 0', lineHeight: 1.4 }}>{item._breakdown}</p>}
           </div>
         </div>
         {selecting ? null : item.returned ? (
@@ -204,10 +209,19 @@ function LoadList({ ev, phase, team, today, onToggleItem, markBusy, markError })
   const order = ['Kit', ...categories.map(c => c.name).filter(n => n !== 'Altro'), 'Extra', 'Altro']
   const categoryOf = i => { const raw = i.isExtra ? 'Extra' : (i.category || 'Altro'); return order.includes(raw) ? raw : 'Altro' }
   const listName = l => l.name || (l.id === 'main' ? t('eventDetail.mainListName') : t('eventDetail.listUnnamed'))
-  const total = ev.items.length
-  const done = ev.items.filter(i => i[phase]).length
-  const q = query.trim().toLowerCase()
-  const visible = ev.items.filter(i => !q || i.name.toLowerCase().includes(q))
+  // Più liste: come i magazzinieri si parte da "Tutte", con lo stesso oggetto unito in una riga (quantità sommate)
+  const [activeList, setActiveList] = useState(ALL_LISTS)
+  const multiList = ev.lists.length > 1
+  const merged = multiList && activeList === ALL_LISTS
+  const inView = merged || !multiList ? ev.items : ev.items.filter(i => i.listId === activeList)
+  const { total, done } = merged ? lineProgress(inView, phase) : { total: inView.length, done: inView.filter(i => i[phase]).length }
+  const asLines = rows => (merged
+    ? mergeEqualRows(rows).map(l => (l._members ? { ...l, ...mergedLabels(l._members, ev.lists, m => m.listId, listName) } : l))
+    : rows)
+  const visible = asLines(inView.filter(i => matchesSearch(query, i.name)))
+  const visibleIds = visible.flatMap(memberIds)
+  const selectedLines = asLines(inView).filter(l => memberIds(l).some(id => selectedIds.has(id))).length
+  const showList = id => { setActiveList(id); setQuery(''); setSelectedIds(new Set()) }
 
   const lockedKey = ev.canMark ? null
     : ev.response === 'declined' ? 'freelance.listLockedDeclined'
@@ -215,15 +229,32 @@ function LoadList({ ev, phase, team, today, onToggleItem, markBusy, markError })
     : ev.response !== 'accepted' ? 'freelance.listLockedPending'
     : 'freelance.listLockedWindow'
 
-  if (total === 0) return <p style={{ ...panel, padding: 22, fontSize: 14, color: 'var(--c-ink2)', textAlign: 'center' }}>{t('guest.noItems')}</p>
+  if (ev.items.length === 0) return <p style={{ ...panel, padding: 22, fontSize: 14, color: 'var(--c-ink2)', textAlign: 'center' }}>{t('guest.noItems')}</p>
 
   const missing = phase === 'pronto' ? t('workerScanner.itemsMissingPrep', { count: total - done }) : t('workerScanner.itemsMissing', { count: total - done })
   const allDone = phase === 'pronto' ? t('workerScanner.allPrepared') : t('workerScanner.allLoaded')
   const ofTotal = phase === 'pronto' ? t('workerScanner.preparedOfTotal', { prepared: done, total }) : t('workerScanner.loadedOfTotal', { loaded: done, total })
-  const complete = done === total
+  const complete = total > 0 && done === total
 
   return (
     <div>
+      {multiList && (
+        <div role="tablist" aria-label={t('guest.loadList')} style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 10 }}>
+          {[{ id: ALL_LISTS }, ...ev.lists].map(l => {
+            const all = l.id === ALL_LISTS
+            const rows = all ? ev.items : ev.items.filter(i => i.listId === l.id)
+            const count = all ? lineProgress(rows, phase) : { total: rows.length, done: rows.filter(i => i[phase]).length }
+            const on = l.id === activeList
+            const color = phase === 'loaded' ? 'var(--accent2)' : 'var(--blue)'
+            return (
+              <button key={l.id} type="button" role="tab" aria-selected={on} onClick={() => showList(l.id)} className="btn-no-anim"
+                style={{ flexShrink: 0, minHeight: 36, padding: '7px 12px', borderRadius: 20, fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap', background: on ? color : 'var(--card2)', color: on ? '#fff' : 'var(--text2)', border: `1px solid ${on ? color : 'var(--border)'}` }}>
+                {all ? t('workerScanner.allLists') : listName(l)} · {count.done}/{count.total}
+              </button>
+            )
+          })}
+        </div>
+      )}
       {/* Quanti ne mancano per la fase in corso */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 12, marginBottom: 8, background: complete ? 'rgba(52,211,153,0.10)' : 'rgba(216,56,63,0.07)', border: `1px solid ${complete ? 'rgba(52,211,153,0.30)' : 'rgba(216,56,63,0.20)'}` }}>
         <div style={{ width: 36, height: 36, borderRadius: 10, flexShrink: 0, background: complete ? 'rgba(52,211,153,0.22)' : 'var(--accent)', color: complete ? 'var(--green)' : '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: complete ? 20 : 17 }}>
@@ -232,7 +263,7 @@ function LoadList({ ev, phase, team, today, onToggleItem, markBusy, markError })
         <div style={{ flex: 1, minWidth: 0 }}>
           <p style={{ margin: 0, fontWeight: 700, fontSize: 13, color: 'var(--text)' }}>{complete ? allDone : missing}</p>
           <div style={{ marginTop: 5, height: 4, borderRadius: 4, background: 'var(--border)', overflow: 'hidden' }}>
-            <div style={{ height: '100%', width: `${(done / total) * 100}%`, borderRadius: 4, transition: 'width 0.4s ease', background: complete ? 'var(--green)' : 'var(--accent)' }} />
+            <div style={{ height: '100%', width: `${total ? (done / total) * 100 : 0}%`, borderRadius: 4, transition: 'width 0.4s ease', background: complete ? 'var(--green)' : 'var(--accent)' }} />
           </div>
           <p style={{ margin: '3px 0 0', fontSize: 11, color: 'var(--text2)' }}>{ofTotal}</p>
         </div>
@@ -253,52 +284,42 @@ function LoadList({ ev, phase, team, today, onToggleItem, markBusy, markError })
       </button>
       </div>
       {selecting && visible.length > 0 && (
-        <button type="button" className="btn-no-anim" onClick={() => toggleIds(visible.map(i => i.id))}
+        <button type="button" className="btn-no-anim" onClick={() => toggleIds(visibleIds)}
           style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'transparent', color: 'var(--text2)', fontSize: 13, fontWeight: 700, padding: '0 2px 10px' }}>
-          <span aria-hidden="true" style={checkbox(visible.every(i => selectedIds.has(i.id)), visible.some(i => selectedIds.has(i.id)))}>{visible.every(i => selectedIds.has(i.id)) ? '✓' : visible.some(i => selectedIds.has(i.id)) ? '–' : ''}</span>
+          <span aria-hidden="true" style={checkbox(visibleIds.every(id => selectedIds.has(id)), visibleIds.some(id => selectedIds.has(id)))}>{visibleIds.every(id => selectedIds.has(id)) ? '✓' : visibleIds.some(id => selectedIds.has(id)) ? '–' : ''}</span>
           {t('freelance.selectAll')}
         </button>
       )}
 
       {visible.length === 0 ? (
-        <p style={{ padding: 20, color: 'var(--text2)', textAlign: 'center', fontSize: 14 }}>{t('workerScanner.noItemsMatchSearch', { query })}</p>
+        <p style={{ padding: 20, color: 'var(--text2)', textAlign: 'center', fontSize: 14 }}>{query ? t('workerScanner.noItemsMatchSearch', { query }) : t('guest.noItems')}</p>
       ) : (
         <div style={{ ...panel, background: 'var(--card)' }}>
-          {ev.lists.map(l => {
-            const rows = visible.filter(i => i.listId === l.id)
-            if (rows.length === 0) return null
-            const cats = order.filter(c => rows.some(i => categoryOf(i) === c))
+          {order.filter(c => visible.some(i => categoryOf(i) === c)).map((cat, _, cats) => {
+            // Da fare prima, fatti in fondo
+            const group = visible.filter(i => categoryOf(i) === cat).sort((a, b) => (a[phase] ? 1 : 0) - (b[phase] ? 1 : 0))
             return (
-              <div key={l.id}>
-                {ev.lists.length > 1 && <p style={{ ...label, fontSize: 12.5, padding: '10px 14px', background: 'var(--bg2)', color: 'var(--text2)' }}>{listName(l)} · {rows.length}</p>}
-                {cats.map(cat => {
-                  // Da fare prima, fatti in fondo
-                  const group = rows.filter(i => categoryOf(i) === cat).sort((a, b) => (a[phase] ? 1 : 0) - (b[phase] ? 1 : 0))
-                  return (
-                    <div key={cat}>
-                      {cats.length > 1 && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px 3px', background: 'var(--bg2)' }}>
-                          {selecting && (() => {
-                            const ids = group.map(i => i.id)
-                            const n = ids.filter(id => selectedIds.has(id)).length
-                            return (
-                              <button type="button" className="btn-no-anim" role="checkbox" aria-checked={n === ids.length ? true : n > 0 ? 'mixed' : false}
-                                aria-label={t('workerScanner.selectAllCategoryAria', { name: cat })} onClick={() => toggleIds(ids)} style={{ ...checkbox(n === ids.length, n > 0, 20), padding: 0 }}>
-                                {n === ids.length ? '✓' : n > 0 ? '–' : ''}
-                              </button>
-                            )
-                          })()}
-                          <span aria-hidden="true" style={{ fontSize: 11 }}>{iconOf(cat)}</span>
-                          <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '0.8px' }}>{cat}</span>
-                          <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
-                          <span style={{ fontSize: 10, color: 'var(--text3)' }}>{group.length}</span>
-                        </div>
-                      )}
-                      {group.map(i => <ItemRow key={i.id} ev={ev} item={i} phase={phase} iconOf={iconOf} onToggleItem={onToggleItem} markBusy={markBusy}
-                        selecting={selecting} selected={selectedIds.has(i.id)} onSelect={id => toggleIds([id])} />)}
-                    </div>
-                  )
-                })}
+              <div key={cat}>
+                {cats.length > 1 && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px 3px', background: 'var(--bg2)' }}>
+                    {selecting && (() => {
+                      const ids = group.flatMap(memberIds)
+                      const n = ids.filter(id => selectedIds.has(id)).length
+                      return (
+                        <button type="button" className="btn-no-anim" role="checkbox" aria-checked={n === ids.length ? true : n > 0 ? 'mixed' : false}
+                          aria-label={t('workerScanner.selectAllCategoryAria', { name: cat })} onClick={() => toggleIds(ids)} style={{ ...checkbox(n === ids.length, n > 0, 20), padding: 0 }}>
+                          {n === ids.length ? '✓' : n > 0 ? '–' : ''}
+                        </button>
+                      )
+                    })()}
+                    <span aria-hidden="true" style={{ fontSize: 11 }}>{iconOf(cat)}</span>
+                    <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '0.8px' }}>{cat}</span>
+                    <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+                    <span style={{ fontSize: 10, color: 'var(--text3)' }}>{group.length}</span>
+                  </div>
+                )}
+                {group.map(i => <ItemRow key={i.id} ev={ev} item={i} phase={phase} iconOf={iconOf} onToggleItem={onToggleItem} markBusy={markBusy}
+                  selecting={selecting} selected={memberIds(i).every(id => selectedIds.has(id))} onSelect={toggleIds} />)}
               </div>
             )
           })}
@@ -309,7 +330,7 @@ function LoadList({ ev, phase, team, today, onToggleItem, markBusy, markError })
         <div role="toolbar" aria-label={t('workerScanner.selectToolbarAria')} style={{ position: 'sticky', bottom: 'calc(env(safe-area-inset-bottom) + 12px)', zIndex: 20, marginTop: 12, background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 14, padding: '10px 12px', boxShadow: '0 6px 22px rgba(0,0,0,0.18)' }}>
           {powerError && <p role="alert" style={{ margin: '0 0 8px', fontSize: 12.5, fontWeight: 700, color: RESPONSE_COLOR.declined }}>{t('freelance.powerError')}</p>}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-            <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text2)' }}>{t('workerScanner.selectedCount', { count: selectedIds.size })}</span>
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text2)' }}>{t('workerScanner.selectedCount', { count: selectedLines })}</span>
             <button type="button" disabled={selectedIds.size === 0 || powerBusy} onClick={openPower} className="btn-no-anim"
               style={{ minHeight: 44, padding: '0 16px', borderRadius: 22, fontSize: 13.5, fontWeight: 800, background: 'var(--accent)', color: '#fff', opacity: selectedIds.size === 0 || powerBusy ? 0.5 : 1 }}>
               {t('powerPatch.chip')}
@@ -317,7 +338,7 @@ function LoadList({ ev, phase, team, today, onToggleItem, markBusy, markError })
           </div>
         </div>
       )}
-      <EventPowerPatch open={!!power} onClose={() => setPower(null)} scopeLabel={t('powerPatch.scopeSelected', { count: selectedIds.size })}
+      <EventPowerPatch open={!!power} onClose={() => setPower(null)} scopeLabel={t('powerPatch.scopeSelected', { count: selectedLines })}
         eventItems={power?.items || []} catalog={power?.catalog || []} eventName={ev.name} />
     </div>
   )

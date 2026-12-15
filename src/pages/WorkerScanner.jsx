@@ -24,6 +24,8 @@ import CloseInstallationModal from '../components/CloseInstallationModal'
 import { useCategories } from '../hooks/useCategories'
 import EventPowerPatch from '../components/EventPowerPatch'
 import { todayStr } from '../utils/workHours'
+import { matchesSearch } from '../utils/search'
+import { mergeKey, mergeEqualRows, membersOf, memberIds, lineProgress, applyGroupChange, splitAcross, mergedLabels } from '../utils/mergeRows'
 
 // Sentinella solo-UI (non un vero id di lista, mai scritta su Firestore):
 // in fase Scarico la sera si butta tutto nei furgoni senza attenzione a
@@ -463,7 +465,9 @@ export default function WorkerScanner() {
               const snap = await tx.get(eventRef)
               if (!snap.exists()) return
               const evItems = snap.data().items || []
-              tx.update(eventRef, { items: evItems.map(i => (localItem && i.id === localItem.id) ? { ...i, mancante: true } : i) })
+              // Vista unita: la riga a schermo può raccogliere più righe vere
+              const key = mergedView && localItem ? mergeKey(localItem) : null
+              tx.update(eventRef, { items: evItems.map(i => (localItem && (i.id === localItem.id || (key && mergeKey(i) === key))) ? { ...i, mancante: true } : i) })
             })
             vibrate([100, 50, 100])
             const result = { action: 'marked_missing', item: localItem || foundItem }
@@ -621,12 +625,17 @@ export default function WorkerScanner() {
             : { action: 'instance_progress', item: eventItem, doneCount: nowCount, totalCount: qty, ...extra }
           return
         }
-        tx.update(eventRef, { items: eventItems.map(i => i.id === eventItem.id ? {
+        // Vista "Tutte le liste": una scansione completa la riga che si vede, cioè le righe uguali di
+        // tutte le liste, come un'etichetta generica completa una riga con più pezzi.
+        const key = mergedView && !unitNumber && doneFieldName !== 'returned' ? mergeKey(eventItem) : null
+        const group = key ? eventItems.filter(r => isScanCandidate(r, foundItem.id) && mergeKey(r) === key) : [eventItem]
+        const ids = new Set(group.map(r => r.id))
+        tx.update(eventRef, { items: eventItems.map(i => ids.has(i.id) ? {
           ...i, [doneFieldName]: true, ...cascadeFor(doneFieldName),
           ...(doneFieldName !== 'returned' ? { mancante: false } : {}),
           ...(doneFieldName === 'returned' ? { returnedConsumed: !intact } : {}),
         } : i) })
-        outcome = { action: doneAction, item: eventItem, ...extra }
+        outcome = { action: doneAction, item: eventItem, ...(group.length > 1 ? { items: group } : {}), ...extra }
       }
 
       if (mode === 'pronto') {
@@ -670,7 +679,7 @@ export default function WorkerScanner() {
       const totalQty = returnedRows.reduce((s, r) => s + (r.qty || 1), 0)
       await syncKitAwareInventory({
         catalogItemId: foundItem.id, isBundle: outcome.item.isBundle, category: outcome.item.category,
-        qty: outcome.action === 'loaded' ? outcome.item.qty : totalQty, sign: outcome.action === 'loaded' ? -1 : 1,
+        qty: totalQty, sign: outcome.action === 'loaded' ? -1 : 1,
       })
     } else if (outcome.action === 'returned' && !intact && outcome.item.category === 'Consumabili') {
       // "Vuoto" al popup: consumato per sempre, va tolto dal totale di
@@ -686,7 +695,7 @@ export default function WorkerScanner() {
     // rientro multiplo registra una voce per OGNI riga rientrata (liste
     // diverse comprese), non solo per la prima.
     if (outcome.action === 'pronto' || outcome.action === 'loaded' || outcome.action === 'returned') {
-      const loggedRows = outcome.action === 'returned' ? (outcome.items || [outcome.item]) : [outcome.item]
+      const loggedRows = outcome.items || [outcome.item]
       loggedRows.forEach(row => logItemActivity({
         teamId, eventId: id, eventName: event?.name, itemId: row.id, itemName: row.name,
         catalogItemId: row.isExtra ? null : (row.itemRef || row.id),
@@ -814,6 +823,8 @@ export default function WorkerScanner() {
   const items = multiList
     ? (activeList === ALL_LISTS_ID ? allEventItems : allEventItems.filter(i => rowListId(i) === activeList))
     : allEventItems
+  // Con "Tutte le liste" lo stesso oggetto si mostra una volta, con le quantità sommate (vedi utils/mergeRows.js)
+  const mergedView = multiList && activeList === ALL_LISTS_ID
   const prepared = items.filter(i => i.pronto).length
   const loaded   = items.filter(i => i.loaded).length
   const returned = items.filter(i => i.returned).length
@@ -1206,6 +1217,127 @@ export default function WorkerScanner() {
     return true
   }
 
+  // Tocco su una riga unita: la stessa azione su tutte le righe vere, con una sola domanda e una sola
+  // scrittura. Regole identiche al tocco su una riga singola. Torna true, 'missing' (scelto "manca") o false.
+  const toggleGroup = async (line, tapped, { forceOut = false } = {}) => {
+    if (!requireOperator()) return false
+    if (tapped === 'returned' && line.returnedBroken) return false
+    const rows = membersOf(line)
+    let field = tapped
+    let value = !line[field]
+    let result = true
+    if (value && (field === 'pronto' || field === 'loaded')) {
+      let catalogData = null
+      try {
+        const catalogSnap = await getDoc(doc(db, 'items', line.itemRef || line.id))
+        if (catalogSnap.exists()) catalogData = catalogSnap.data()
+      } catch (e) {}
+      if (catalogData && (catalogData.availableQty ?? catalogData.totalQty ?? 0) <= 0) {
+        const reason = (catalogData.brokenQty || 0) >= (catalogData.totalQty || 0) ? 'broken' : 'loaded'
+        const choice = await askLoadConflict(line.name, reason)
+        if (choice === 'cancel') return false
+        if (choice === 'missing') { field = 'mancante'; value = true; result = 'missing' }
+      }
+    }
+    let intact = true
+    if (field === 'returned') {
+      if (forceOut) intact = false
+      else if (value && line.category === 'Consumabili') {
+        intact = await askConsumableIntact(line.name)
+        if (intact === null) return false
+      }
+    }
+    const optimistic = field === 'loaded' ? { loaded: value, pronto: value ? true : line.pronto }
+      : field === 'returned' ? { returned: value, pronto: value ? true : line.pronto, loaded: value ? true : line.loaded }
+      : { [field]: value }
+    rows.forEach(r => setOptimistic(r.id, optimistic))
+    const rollback = () => rows.forEach(r => clearOptimistic(r.id, Object.keys(optimistic)))
+    let changed = []
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(eventRef)
+        if (!snap.exists()) return
+        const next = applyGroupChange(snap.data().items || [], rows.map(r => r.id), field, value, { intact })
+        changed = next.changed
+        if (changed.length) tx.update(eventRef, { items: next.items })
+      })
+    } catch (e) {
+      setSaveError(t('workerScanner.saveErrorMessage'))
+      rollback()
+      return false
+    }
+    if (!changed.length) { rollback(); return false }
+    const action = {
+      pronto: ['pronto', 'unpronto'], loaded: ['loaded', 'unloaded'],
+      returned: ['returned', 'unreturned'], mancante: ['missing', 'unmissing'],
+    }[field][value ? 0 : 1]
+    for (const row of changed) {
+      const catalogItemId = row.itemRef || row.id
+      const move = sign => syncKitAwareInventory({ catalogItemId, isBundle: row.isBundle, category: row.category, qty: row.qty, sign })
+      if (field === 'loaded') await move(value ? -1 : 1)
+      else if (field === 'returned') {
+        if (value ? intact : !row.returnedConsumed) await move(value ? 1 : -1)
+        else if (row.category === 'Consumabili') {
+          if (value) await writeOffConsumable({ catalogItemId, qty: row.qty })
+          else if (row.returnedConsumed) await writeOffConsumable({ catalogItemId, qty: row.qty, sign: 1 })
+        }
+      }
+      logItemActivity({
+        teamId, eventId: id, eventName: event?.name, itemId: row.id, itemName: row.name,
+        catalogItemId: row.isExtra ? null : catalogItemId,
+        listId: rowListId(row), action, profile: actor.profile, userId: actor.userId,
+      })
+    }
+    return result
+  }
+
+  // Quantità scelta su una riga unita ("ne carico 7 su 10"), distribuita sulle righe vere
+  const applySplitDialog = async (kind, line, n, note) => {
+    const parts = splitAcross(line._members, n)
+    const whole = parts.filter(p => p.take === (p.row.qty || 1)).map(p => p.row)
+    const partial = parts.find(p => p.take > 0 && p.take < (p.row.qty || 1))
+    const none = parts.filter(p => p.take === 0).map(p => p.row)
+    if (kind === 'broken') {
+      for (const p of parts) if (p.take > 0) await brokenReturnRow(p.row, p.take, note)
+      return
+    }
+    if (whole.length && await toggleGroup({ ...line, _members: whole }, kind === 'load' ? 'loaded' : 'returned') !== true) return
+    if (kind === 'partial') {
+      if (partial) await partialReturnRow(partial.row, partial.take)
+      return
+    }
+    // Carico parziale: quello che non sale diventa "mancante", come su una riga singola
+    if (partial) await partialLoadRow(partial.row, partial.take)
+    if (none.length) await toggleGroup({ ...line, _members: none }, 'mancante')
+  }
+
+  // Dati e azioni in più per disegnare una riga unita (si aggiungono sopra quelli della riga singola)
+  const groupRowProps = line => {
+    const ids = memberIds(line)
+    const unionKeys = source => {
+      const keys = [...new Set(ids.flatMap(rowId => Object.keys(source[rowId] || {})))]
+      return keys.length ? keys : null
+    }
+    return {
+      _selected: ids.every(rowId => selectedIds.has(rowId)),
+      _onSelectToggle: () => setSelectedIds(prev => {
+        const next = new Set(prev)
+        const all = ids.every(rowId => next.has(rowId))
+        ids.forEach(rowId => all ? next.delete(rowId) : next.add(rowId))
+        return next
+      }),
+      _onLongPressSelect: () => { setSelectMode(true); setSelectedIds(new Set(ids)) },
+      _pendingFields: unionKeys(pendingOverrides),
+      _failFields: unionKeys(failFlash),
+      _onToggleLoaded: () => toggleGroup(line, 'loaded'),
+      _onToggleReturned: (_, forceOut = false) => toggleGroup(line, 'returned', { forceOut }),
+      _onTogglePronto: () => toggleGroup(line, 'pronto'),
+      _onToggleMancante: () => toggleGroup(line, 'mancante'),
+      // "5 Lista principale + 5 Palco", e le note dell'evento col nome della loro lista
+      ...mergedLabels(line._members, eventLists, rowListId, listLabel),
+    }
+  }
+
   // Quali righe selezionate può toccare ogni azione di gruppo:
   // - mancante: qualsiasi riga non ancora rientrata
   // - caricamento parziale: riga semplice non ancora caricata, con più pezzi
@@ -1215,8 +1347,7 @@ export default function WorkerScanner() {
   const selectedRows = allEventItems.filter(i => selectedIds.has(i.id))
   // Oggetti attualmente visibili nella lista (stessa regola del disegno qui sotto: in Scarico
   // niente mancanti, e il filtro di ricerca): la casella accanto al titolo seleziona questi.
-  const visibleSearch = itemListSearch.trim().toLowerCase()
-  const visibleItems = (mode === 'return' ? items.filter(i => !i.mancante) : items).filter(i => !visibleSearch || i.name?.toLowerCase().includes(visibleSearch))
+  const visibleItems = (mode === 'return' ? items.filter(i => !i.mancante) : items).filter(i => matchesSearch(itemListSearch, i.name))
   const visibleSelectedCount = visibleItems.filter(i => selectedIds.has(i.id)).length
   const allVisibleSelected = visibleItems.length > 0 && visibleSelectedCount === visibleItems.length
   const toggleAllVisible = () => setSelectedIds(prev => {
@@ -1225,10 +1356,13 @@ export default function WorkerScanner() {
     return next
   })
   const missingRows = selectedRows.filter(i => !i.returned)
-  const partialRows = selectedRows.filter(i => !i.isBundle && (i.qty || 1) > 1 && i.loaded && !i.returned && !i.mancante)
+  // Le finestre delle quantità lavorano sulle righe come si vedono (unite, se si guardano tutte le liste)
+  const selectedLines = mergedView ? mergeEqualRows(selectedRows) : selectedRows
+  const selectedLineCount = mergedView ? selectedLines.length : selectedIds.size
+  const partialRows = selectedLines.filter(i => !i.isBundle && (i.qty || 1) > 1 && i.loaded && !i.returned && !i.mancante)
   // Caricamento parziale: oggetto semplice con più pezzi, non ancora caricato né rientrato né mancante
-  const partialLoadRows = selectedRows.filter(i => !i.isBundle && (i.qty || 1) > 1 && !i.loaded && !i.returned && !i.mancante)
-  const brokenRows = selectedRows.filter(i => !i.isBundle && !i.isExtra && i.category !== 'Consumabili' && i.loaded && !i.returned && !i.mancante)
+  const partialLoadRows = selectedLines.filter(i => !i.isBundle && (i.qty || 1) > 1 && !i.loaded && !i.returned && !i.mancante)
+  const brokenRows = selectedLines.filter(i => !i.isBundle && !i.isExtra && i.category !== 'Consumabili' && i.loaded && !i.returned && !i.mancante)
   const allSelectedMissing = missingRows.length > 0 && missingRows.every(i => i.mancante)
 
   const applyBulkMissing = async () => {
@@ -1284,7 +1418,8 @@ export default function WorkerScanner() {
     try {
       for (const row of rows) {
         const n = bulkDraft.qtys[row.id] || 1
-        if (bulkDialog === 'partial') await partialReturnRow(row, n)
+        if (row._members) await applySplitDialog(bulkDialog, row, n, bulkDraft.note.trim())
+        else if (bulkDialog === 'partial') await partialReturnRow(row, n)
         else if (bulkDialog === 'load') await partialLoadRow(row, n)
         else await brokenReturnRow(row, n, bulkDraft.note.trim())
       }
@@ -1622,8 +1757,8 @@ export default function WorkerScanner() {
         {multiList && (
           <div role="tablist" aria-label={t('workerScanner.listSelectorAria')} style={{ display:'flex', gap:6, overflowX:'auto', marginTop:10, paddingBottom:2, scrollbarWidth:'none', WebkitOverflowScrolling:'touch' }}>
             {(() => {
-              const rows = allEventItems.filter(i => !i.mancante)
-              const doneCount = rows.filter(i => i[doneField]).length
+              // Come nella lista unita: un oggetto presente in più liste conta una volta
+              const progress = lineProgress(allEventItems, doneField)
               const isActive = activeList === ALL_LISTS_ID
               return (
                 <button
@@ -1637,7 +1772,7 @@ export default function WorkerScanner() {
                     border: `1px solid ${isActive ? phaseColor : 'var(--border)'}`,
                   }}
                 >
-                  {t('workerScanner.allLists')} · {doneCount}/{rows.length}
+                  {t('workerScanner.allLists')} · {progress.done}/{progress.total}
                 </button>
               )
             })()}
@@ -1749,39 +1884,42 @@ export default function WorkerScanner() {
         <div style={{ marginTop:14, marginBottom:16 }}>
           {/* Contatore mancanti al completamento della fase corrente (pronto/carico/rientro) */}
           {total > 0 && (() => {
-            const done = mode === 'pronto' ? prepared : mode === 'load' ? loaded : returned
+            // Nella vista unita si contano le righe come si vedono (solo per questo riquadro: le fasi usano i conteggi veri)
+            const lines = mergedView ? lineProgress(items, doneField) : null
+            const done = lines ? lines.done : mode === 'pronto' ? prepared : mode === 'load' ? loaded : returned
+            const shownTotal = lines ? lines.total : total
             const allDoneMsg = mode === 'pronto' ? t('workerScanner.allPrepared') : mode === 'load' ? t('workerScanner.allLoaded') : t('workerScanner.allReturned')
-            const missingMsg = mode === 'pronto' ? t('workerScanner.itemsMissingPrep', { count: total - done }) : mode === 'load' ? t('workerScanner.itemsMissing', { count: total - done }) : t('workerScanner.itemsMissingReturn', { count: total - done })
-            const ofTotalMsg = mode === 'pronto' ? t('workerScanner.preparedOfTotal', { prepared: done, total }) : mode === 'load' ? t('workerScanner.loadedOfTotal', { loaded: done, total }) : t('workerScanner.returnedOfTotal', { returned: done, total })
+            const missingMsg = mode === 'pronto' ? t('workerScanner.itemsMissingPrep', { count: shownTotal - done }) : mode === 'load' ? t('workerScanner.itemsMissing', { count: shownTotal - done }) : t('workerScanner.itemsMissingReturn', { count: shownTotal - done })
+            const ofTotalMsg = mode === 'pronto' ? t('workerScanner.preparedOfTotal', { prepared: done, total: shownTotal }) : mode === 'load' ? t('workerScanner.loadedOfTotal', { loaded: done, total: shownTotal }) : t('workerScanner.returnedOfTotal', { returned: done, total: shownTotal })
             return (
               <div
                 onClick={() => firstUnloadedRef.current?.scrollIntoView({ behavior:'smooth', block:'center' })}
                 style={{
                   display:'flex', alignItems:'center', gap:10,
                   padding:'10px 14px', borderRadius:12, marginBottom:8,
-                  background: done === total ? 'rgba(52,211,153,0.10)' : 'rgba(216,56,63,0.07)',
-                  border: `1px solid ${done === total ? 'rgba(52,211,153,0.30)' : 'rgba(216,56,63,0.20)'}`,
-                  cursor: done === total ? 'default' : 'pointer',
+                  background: done === shownTotal ? 'rgba(52,211,153,0.10)' : 'rgba(216,56,63,0.07)',
+                  border: `1px solid ${done === shownTotal ? 'rgba(52,211,153,0.30)' : 'rgba(216,56,63,0.20)'}`,
+                  cursor: done === shownTotal ? 'default' : 'pointer',
                 }}>
                 <div style={{
                   width:36, height:36, borderRadius:10, flexShrink:0,
-                  background: done === total ? 'rgba(52,211,153,0.22)' : 'var(--accent)',
-                  color: done === total ? 'var(--green)' : 'white',
+                  background: done === shownTotal ? 'rgba(52,211,153,0.22)' : 'var(--accent)',
+                  color: done === shownTotal ? 'var(--green)' : 'white',
                   display:'flex', alignItems:'center', justifyContent:'center',
-                  fontWeight:900, fontSize: done === total ? 20 : 17,
+                  fontWeight:900, fontSize: done === shownTotal ? 20 : 17,
                 }}>
-                  {done === total ? '✓' : total - done}
+                  {done === shownTotal ? '✓' : shownTotal - done}
                 </div>
                 <div style={{ flex:1, minWidth:0 }}>
                   <p style={{ fontWeight:700, fontSize:13, color:'var(--text)' }}>
-                    {done === total ? allDoneMsg : missingMsg}
+                    {done === shownTotal ? allDoneMsg : missingMsg}
                   </p>
                   <div style={{ marginTop:5, height:4, borderRadius:4, background:'var(--border)', overflow:'hidden' }}>
                     <div style={{
                       height:'100%', width:'100%', borderRadius:4,
                       transformOrigin:'left', transition:'transform 0.4s ease',
-                      transform:`scaleX(${total > 0 ? done / total : 0})`,
-                      background: done === total ? 'var(--green)' : 'var(--accent)',
+                      transform:`scaleX(${shownTotal > 0 ? done / shownTotal : 0})`,
+                      background: done === shownTotal ? 'var(--green)' : 'var(--accent)',
                     }} />
                   </div>
                   <p style={{ fontSize:11, color:'var(--text2)', marginTop:3 }}>{ofTotalMsg}</p>
@@ -1827,7 +1965,7 @@ export default function WorkerScanner() {
             return (
               <div role="toolbar" className="rc-bulk-bar" aria-label={t('workerScanner.selectToolbarAria')}
                 style={{ position:'sticky', top:8, zIndex:30, margin:'0 0 14px', background:'var(--card)', border:'1px solid var(--border)', borderRadius:'var(--radius)', padding:'10px 12px', boxShadow:'0 4px 16px rgba(0,0,0,0.08)', display:'flex', alignItems:'center', gap:8, flexWrap:'wrap' }}>
-                <span style={{ fontSize:12, fontWeight:700, color:'var(--text2)', flexShrink:0, paddingRight:2 }}>{t('workerScanner.selectedCount', { count: selectedIds.size })}</span>
+                <span style={{ fontSize:12, fontWeight:700, color:'var(--text2)', flexShrink:0, paddingRight:2 }}>{t('workerScanner.selectedCount', { count: selectedLineCount })}</span>
                 {actions.map(a => (
                   <button key={a.key} type="button" className="btn-no-anim" disabled={!a.enabled || bulkSaving} onClick={a.run}
                     style={{ flexShrink:0, whiteSpace:'nowrap', padding:'8px 14px', borderRadius:20, fontSize:13, fontWeight:700, background:'var(--card2)', color: a.enabled ? 'var(--text)' : 'var(--text3)', border:'1px solid var(--border)', opacity: a.enabled ? 1 : 0.5 }}>
@@ -1853,7 +1991,9 @@ export default function WorkerScanner() {
               </button>
             )}
             <p style={{ color:'var(--text2)', fontSize:12, fontWeight:700, textTransform:'uppercase', letterSpacing:'0.6px' }}>
-              {t('workerScanner.loadListTitle', { returned: items.filter(i=>i.returned).length, total })}
+              {t('workerScanner.loadListTitle', mergedView
+                ? { returned: lineProgress(items, 'returned').done, total: lineProgress(items, 'returned').total }
+                : { returned: items.filter(i=>i.returned).length, total })}
             </p>
           </div>
 
@@ -2165,14 +2305,17 @@ export default function WorkerScanner() {
                         listId: rowListId(item), action: newMancante ? 'missing' : 'unmissing', profile: actor.profile, userId: actor.userId,
                       })
                     },
+                    // Riga unita (stesso oggetto in più liste): quanto sopra vale per tutte le righe vere
+                    ...(item._members ? groupRowProps(item) : {}),
                   })
+                  const lineCount = list => mergedView ? mergeEqualRows(list).length : list.length
 
                   // Raggruppa una lista di oggetti per categoria (Kit/Audio/Video/...),
                   // da fare prima, caricati/rientrati/mancanti in fondo — riusata sia
                   // per la vista piatta che per ogni sezione furgone.
                   const renderCategoryGroups = (list, vehicleColor) => {
                     const grouped = {}
-                    list.forEach(item => {
+                    ;(mergedView ? mergeEqualRows(list) : list).forEach(item => {
                       // Categorie "orfane" (rinominate nel magazzino dopo l'aggiunta
                       // all'evento) finiscono in Altro invece di sparire dalla lista.
                       const rawCat = item.isExtra ? 'Extra' : (item.category || 'Altro')
@@ -2187,7 +2330,10 @@ export default function WorkerScanner() {
                         return aDone - bDone
                       })
                     })
-                    const catKeys = WS_ORDER.filter(c => grouped[c])
+                    // Come gli oggetti, anche le categorie già finite (tutto fatto o mancante) vanno in fondo, così
+                    // quello che resta da preparare è tutto in alto. A parità, l'ordine normale delle categorie.
+                    const catDone = cat => grouped[cat].every(i => i[doneField] || i.mancante) ? 1 : 0
+                    const catKeys = WS_ORDER.filter(c => grouped[c]).sort((a, b) => catDone(a) - catDone(b))
                     const multiCat = catKeys.length > 1
                     return catKeys.map(cat => (
                       <div key={cat}>
@@ -2196,7 +2342,7 @@ export default function WorkerScanner() {
                             {/* In selezione: casella per scegliere (o togliere) tutti gli oggetti di questa
                                 categoria in un tocco; "–" se solo alcuni. */}
                             {selectMode && (() => {
-                              const ids = grouped[cat].map(i => i.id)
+                              const ids = grouped[cat].flatMap(memberIds)
                               const n = ids.filter(id => selectedIds.has(id)).length
                               const all = n === ids.length
                               return (
@@ -2223,7 +2369,7 @@ export default function WorkerScanner() {
                           </div>
                         )}
                         {grouped[cat].map(item => (
-                          <div key={item.id} ref={!item[doneField] && item.id === firstUnloadedId ? firstUnloadedRef : null}>
+                          <div key={item.id} ref={!item[doneField] && memberIds(item).includes(firstUnloadedId) ? firstUnloadedRef : null}>
                             <ChecklistRow item={buildItemProps(item, vehicleColor)} mode={mode} />
                           </div>
                         ))}
@@ -2243,14 +2389,13 @@ export default function WorkerScanner() {
                   if (listItems.length === 0) {
                     return <p style={{ padding:'20px', color:'var(--text2)', textAlign:'center', fontSize:14 }}>{t('workerScanner.noItemsToReturn')}</p>
                   }
-                  const searchQuery = itemListSearch.trim().toLowerCase()
-                  const matchesSearch = item => !searchQuery || item.name?.toLowerCase().includes(searchQuery)
-                  if (searchQuery && !listItems.some(matchesSearch)) {
+                  const rowMatches = item => matchesSearch(itemListSearch, item.name)
+                  if (!listItems.some(rowMatches)) {
                     return <p style={{ padding:'20px', color:'var(--text2)', textAlign:'center', fontSize:14 }}>{t('workerScanner.noItemsMatchSearch', { query: itemListSearch })}</p>
                   }
 
                   const usesVehicles = listItems.some(i => i.vehicleId)
-                  if (!usesVehicles) return renderCategoryGroups(listItems.filter(matchesSearch), null)
+                  if (!usesVehicles) return renderCategoryGroups(listItems.filter(rowMatches), null)
 
                   const vehicleSections = vehicles
                     .map(v => ({ vehicle: v, items: listItems.filter(i => i.vehicleId === v.id) }))
@@ -2261,27 +2406,27 @@ export default function WorkerScanner() {
                   return (
                     <>
                       {vehicleSections.map(({ vehicle, items: vItems }) => {
-                        const visible = vItems.filter(matchesSearch)
+                        const visible = vItems.filter(rowMatches)
                         if (visible.length === 0) return null
                         return (
                         <div key={vehicle.id}>
                           <div style={{ display:'flex', alignItems:'center', gap:8, padding:'10px 14px', background:`${vehicle.color || 'var(--blue)'}18` }}>
                             <span style={{ fontSize:12.5, fontWeight:800, color: vehicle.color || 'var(--blue)', textTransform:'uppercase', letterSpacing:'0.4px' }}>{vehicle.name}</span>
                             <div style={{ flex:1, height:1, background:`${vehicle.color || 'var(--blue)'}30` }} />
-                            <span style={{ fontSize:11, fontWeight:700, color: vehicle.color || 'var(--blue)' }}>{visible.length}</span>
+                            <span style={{ fontSize:11, fontWeight:700, color: vehicle.color || 'var(--blue)' }}>{lineCount(visible)}</span>
                           </div>
                           {renderCategoryGroups(visible, vehicle.color)}
                         </div>
                         )
                       })}
-                      {unassignedItems.filter(matchesSearch).length > 0 && (
+                      {unassignedItems.filter(rowMatches).length > 0 && (
                         <div>
                           <div style={{ display:'flex', alignItems:'center', gap:8, padding:'10px 14px', background:'var(--bg2)' }}>
                             <span style={{ fontSize:12.5, fontWeight:800, color:'var(--text2)', textTransform:'uppercase', letterSpacing:'0.4px' }}>{t('workerScanner.unassignedVehicle')}</span>
                             <div style={{ flex:1, height:1, background:'var(--border)' }} />
-                            <span style={{ fontSize:11, fontWeight:700, color:'var(--text2)' }}>{unassignedItems.filter(matchesSearch).length}</span>
+                            <span style={{ fontSize:11, fontWeight:700, color:'var(--text2)' }}>{lineCount(unassignedItems.filter(rowMatches))}</span>
                           </div>
-                          {renderCategoryGroups(unassignedItems.filter(matchesSearch), null)}
+                          {renderCategoryGroups(unassignedItems.filter(rowMatches), null)}
                         </div>
                       )}
                     </>
@@ -2335,7 +2480,7 @@ export default function WorkerScanner() {
                 </div>
               )}
               <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:8 }}>
-                <span style={{ fontSize:12, fontWeight:700, color:'var(--text2)', background:'var(--card)', border:'1px solid var(--border)', borderRadius:20, padding:'7px 12px', boxShadow:pillShadow, whiteSpace:'nowrap' }}>{t('workerScanner.selectedCount', { count: selectedIds.size })}</span>
+                <span style={{ fontSize:12, fontWeight:700, color:'var(--text2)', background:'var(--card)', border:'1px solid var(--border)', borderRadius:20, padding:'7px 12px', boxShadow:pillShadow, whiteSpace:'nowrap' }}>{t('workerScanner.selectedCount', { count: selectedLineCount })}</span>
                 <div style={{ display:'flex', alignItems:'center', gap:8 }}>
                   <button type="button" onClick={exitSelectMode} style={chipStyle}>{t('common.cancel')}</button>
                   <button type="button" onClick={() => setSelectMenuOpen(o => !o)} aria-expanded={selectMenuOpen} aria-label={t('workerScanner.selectMoreAria')}
@@ -2716,6 +2861,8 @@ function ChecklistRow({ item, mode }) {
             <span style={{ fontWeight:900, fontSize:20, color:'var(--text)', lineHeight:1 }}>{item.qty || 1}</span>
             <span style={{ fontSize:12, color:'var(--text2)', fontWeight:500 }}>{qtyUnitLabel}</span>
           </div>
+          {/* Riga unita: da quali liste vengono i pezzi */}
+          {item._breakdown && <p style={{ color:'var(--text2)', fontSize:11.5, fontWeight:600, marginTop:2, lineHeight:1.4 }}>{item._breakdown}</p>}
           {damagedInstances.length > 0 && (
             <p style={{ color:'var(--red)', fontSize:11, marginTop:3, lineHeight:1.4 }}>
               {damagedInstances.map(inst => t('eventDetail.kitInstanceIssue', {

@@ -34,6 +34,7 @@ import SegmentedControl from '../components/SegmentedControl'
 import AbsenceTypeBadge, { absenceTypeOptions } from '../components/AbsenceTypeBadge'
 import CalendarSidePanel from '../components/CalendarSidePanel'
 import { assigneesOnDay } from '../utils/workerAssignment'
+import { matchesSearch } from '../utils/search'
 
 // Lun→Dom a partire da un lunedì noto: dà le iniziali dei giorni nella lingua attiva
 const WEEKDAY_ANCHOR = new Date(2024, 0, 1)
@@ -541,7 +542,7 @@ export default function Calendar() {
   // Una riga più spessa separa i due gruppi nel dropdown (eventSearchSplit),
   // solo quando compaiono entrambi.
   const eventSearchMatches = eventSearch.trim().length < 2 ? [] : events
-    .filter(e => e.date && !e.isDeadlineReminder && e.name?.toLowerCase().includes(eventSearch.trim().toLowerCase()))
+    .filter(e => e.date && !e.isDeadlineReminder && matchesSearch(eventSearch, e.name))
   const eventSearchFuture = eventSearchMatches.filter(e => e.date >= todayStr).sort((a, b) => a.date.localeCompare(b.date))
   const eventSearchPast = eventSearchMatches.filter(e => e.date < todayStr).sort((a, b) => b.date.localeCompare(a.date))
   const eventSearchResults = [...eventSearchFuture, ...eventSearchPast].slice(0, 8)

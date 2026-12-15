@@ -9,6 +9,7 @@ import TimeField from './TimeField'
 import DeleteButton from './DeleteButton'
 import Picker from './Picker'
 import { MAIN_LIST_ID, getEventLists, hasMultipleLists } from '../utils/eventLists'
+import { matchesSearch, foldText } from '../utils/search'
 import { Calendar, Clock, Pin, User, FileText, List, Wrench, Warn } from './Icon'
 
 const initials = name => (name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase()
@@ -131,8 +132,9 @@ export default function StaffAssignPanel({
   ]
   const isAssigned = c => item.assigned.some(b => (c.kind === 'worker' ? b.workerId === c.id : b.externalWorkerId === c.id))
   const q = query.trim()
-  const suggestions = q ? candidates.filter(c => c.name.toLowerCase().includes(q.toLowerCase()) && !isAssigned(c)).slice(0, 8) : []
-  const exactMatch = candidates.find(c => c.name.toLowerCase() === q.toLowerCase())
+  const suggestions = q ? candidates.filter(c => matchesSearch(q, c.name) && !isAssigned(c)).slice(0, 8) : []
+  // "Léon" scritto "leon" è la stessa persona: non si propone di crearne una doppia
+  const exactMatch = candidates.find(c => foldText(c.name) === foldText(q))
 
   const add = async person => {
     // La persona nasce con l'orario generale che si vede ORA nel campo (anche se non

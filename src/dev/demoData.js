@@ -30,7 +30,15 @@ const fresh = () => ({
   team: { name: 'Roadcase Demo' },
   today: off(0),
   events: [
-    ev('e1', 'Festival Jazz Roma', 0, 0, 'accepted', [[0, '08:00', '13:00', 'montaggio']]),
+    // Due liste con oggetti ripetuti, per provare la vista "Tutte" che li unisce
+    ev('e1', 'Festival Jazz Roma', 0, 0, 'accepted', [[0, '08:00', '13:00', 'montaggio']], {
+      lists: [{ id: 'main', name: '' }, { id: 'l2', name: 'Palco' }],
+      items: [
+        ...items(),
+        { id: 'i3__l2', itemRef: 'i3', name: 'Prolunga 10m', category: 'Corrente', qty: 6, listId: 'l2', eventNote: 'Per il fondo palco' },
+        { id: 'i6__l2', itemRef: 'i6', name: 'Radiomicrofono', category: 'Audio', qty: 2, listId: 'l2', location: 'Armadio 2' },
+      ],
+    }),
     ev('e2', 'Convegno Medicina', 1, 1, null, [[1, '10:00', '16:00']]),
     ev('e3', 'Matrimonio Villa Aurora', 1, 1, 'accepted', [[1, '09:00', '12:00', 'montaggio'], [1, '18:00', '23:00', 'smontaggio']]),
     ev('e4', 'Fiera del Libro', 3, 5, 'accepted', [], { allDay: true }),
@@ -61,19 +69,21 @@ export async function respond(eventId, response) {
   return true
 }
 
-export async function markItem(eventId, itemId, field, value) {
+export async function markItem(eventId, itemIds, field, value) {
   await wait()
   const e = get().events.map(withFlags).find(x => x.id === eventId)
-  const row = get().events.find(x => x.id === eventId)?.items.find(i => i.id === itemId)
-  if (!e || !row) return { ok: false, code: 'error' }
+  const rows = (get().events.find(x => x.id === eventId)?.items || []).filter(i => itemIds.includes(i.id))
+  if (!e || !rows.length) return { ok: false, code: 'error' }
   if (e.response !== 'accepted') return { ok: false, code: 'not_accepted' }
   if (!e.canMark) return { ok: false, code: 'out_of_window' }
-  if (row.returned) return { ok: false, code: 'returned' }
-  if (field === 'pronto' && !value && row.loaded) return { ok: false, code: 'loaded' }
-  if (field === 'loaded' && value && row.name === 'Americana 2m') return { ok: false, code: 'stock' } // per vedere anche l'errore "non disponibile"
-  row[field] = value
-  if (field === 'loaded' && value) row.pronto = true
-  return { ok: true, pronto: !!row.pronto, loaded: !!row.loaded }
+  if (rows.some(r => r.returned)) return { ok: false, code: 'returned' }
+  if (field === 'pronto' && !value && rows.some(r => r.loaded)) return { ok: false, code: 'loaded' }
+  if (field === 'loaded' && value && rows.some(r => r.name === 'Americana 2m')) return { ok: false, code: 'stock' } // per vedere anche l'errore "non disponibile"
+  rows.forEach(row => {
+    row[field] = value
+    if (field === 'loaded' && value) row.pronto = true
+  })
+  return { ok: true, rows: rows.map(r => ({ id: r.id, pronto: !!r.pronto, loaded: !!r.loaded })) }
 }
 
 export const calendarUrl = () => 'http://localhost/demo-calendar.ics'

@@ -18,6 +18,7 @@ import TodayReminderModal from '../components/TodayReminderModal'
 import ActivityCard from '../components/ActivityCard'
 import { doneFeedback } from '../utils/feedback'
 import { groupActivities, activitiesForDay, setActivityDone, isAssignedTo } from '../utils/activities'
+import { matchesSearch } from '../utils/search'
 
 const EVENT_CAP = 5
 
@@ -203,10 +204,7 @@ export default function WorkerHome() {
   const hiddenCount = upcomingSingle.length - visibleSingle.length
 
   const searchResults = search.trim()
-    ? events.filter(e =>
-        e.name?.toLowerCase().includes(search.toLowerCase()) ||
-        e.location?.toLowerCase().includes(search.toLowerCase())
-      )
+    ? events.filter(e => matchesSearch(search, e.name, e.location))
     : []
 
   const displayName = name || profile?.username || t('workerHome.defaultName')

@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Plus } from './Icon'
+import { matchesSearch } from '../utils/search'
 
 // Editor degli oggetti collegati (vedi utils/linkedItems.js): per ognuno una
 // quantità e la modalità "a ogni oggetto aggiunto" / "una sola volta".
@@ -91,7 +92,7 @@ export default function LinkedItemsEditor({ items, selfId, value, onChange, sear
         const results = items.filter(i =>
           i.id !== selfId &&
           !linkedIds.has(i.id) &&
-          i.name.toLowerCase().includes(search.trim().toLowerCase())
+          matchesSearch(search, i.name)
         ).slice(0, 8)
         return (
           <div style={{ marginTop:8, maxHeight:190, overflowY:'auto', border:'1px solid var(--c-line)', borderRadius:12, background:'var(--c-alt)' }}>

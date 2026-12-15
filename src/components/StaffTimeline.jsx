@@ -20,6 +20,7 @@ import { useColumnShift } from '../utils/columnShift'
 import { TaskSummaryBody } from './TaskSummaryModal'
 import { toMin, eventTimeForDay, phaseTimeFor } from '../utils/assignmentTimes'
 import { Plus, Wrench, Search } from './Icon'
+import { matchesSearch } from '../utils/search'
 
 const initials = name => (name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase()
 
@@ -352,12 +353,12 @@ export default function StaffTimeline({ teamId, events, workers, unavailability,
   }, [blocks, weekDates])
 
   const activeWorkers = workers.filter(w => w.active !== false)
-  const peopleQ = peopleQuery.trim().toLowerCase()
+  const peopleQ = peopleQuery.trim()
   const people = [
     ...activeWorkers.map(w => ({ id: w.id, name: w.name || t('common.noName'), kind: 'worker', freelance: w.role === 'freelance' })),
     ...externalWorkers
       // Con una ricerca in corso compaiono TUTTI gli esterni che corrispondono, non solo quelli già in uso questa settimana
-      .filter(w => weekBlockExternalIds.has(w.id) || shownExternalIds.includes(w.id) || (peopleQ && (w.name || '').toLowerCase().includes(peopleQ)))
+      .filter(w => weekBlockExternalIds.has(w.id) || shownExternalIds.includes(w.id) || (peopleQ && matchesSearch(peopleQ, w.name)))
       .map(w => ({ id: w.id, name: w.name, kind: 'external', freelance: isFreelanceExternal(w, team) })),
   ]
 
@@ -378,7 +379,7 @@ export default function StaffTimeline({ teamId, events, workers, unavailability,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [blocks, workers, externalWorkers, shownExternalIds])
   const visiblePeople = (() => {
-    const base = peopleQ ? people.filter(p => p.name.toLowerCase().includes(peopleQ)) : topPeople
+    const base = peopleQ ? people.filter(p => matchesSearch(peopleQ, p.name)) : topPeople
     const sel = selectedPerson && people.find(p => p.id === selectedPerson.id && p.kind === selectedPerson.kind)
     return sel && !base.includes(sel) ? [...base, sel] : base
   })()

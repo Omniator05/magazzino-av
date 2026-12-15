@@ -22,6 +22,11 @@ export function publicEvent(ev, blocks) {
       id: i.id, name: i.name || '', qty: i.qty || 1, category: i.category || '',
       location: i.location || '', listId: i.listId || 'main', eventNote: i.eventNote || '',
       pronto: !!i.pronto, loaded: !!i.loaded, returned: !!i.returned, isExtra: !!i.isExtra,
+      // Per unire in "Tutte le liste" lo stesso oggetto presente in più liste (utils/mergeRows.js). Il furgone resta
+      // fuori apposta: il Freelance non lo vede, quindi due righe divise solo dal furgone gli sembrerebbero doppioni.
+      itemRef: i.itemRef || i.id, isBundle: !!i.isBundle, instanceNumbers: i.instanceNumbers || [],
+      scannedInstances: i.scannedInstances || {}, scannedCount: i.scannedCount || {},
+      returnedConsumed: !!i.returnedConsumed, returnedBroken: !!i.returnedBroken,
     })),
     blocks: blocks.map(b => ({
       id: b.id, date: b.date, startTime: b.startTime || null, endTime: b.endTime || null, phase: b.phase || null,

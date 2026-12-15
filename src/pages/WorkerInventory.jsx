@@ -15,6 +15,7 @@ import DailyQuip from '../components/DailyQuip'
 import { notifyTeamPush } from '../utils/pushNotifications'
 import { addIssue, removeIssueById, sortedIssues } from '../utils/itemIssues'
 import { useCategories } from '../hooks/useCategories'
+import { matchesSearch } from '../utils/search'
 
 // Un solo pezzo in totale: "Rotto" / "Difettoso" invece di "1 rotto" / "1 con difetto".
 const brokenText = (item, t) => (item.totalQty || 0) === 1 ? t('inventory.brokenSingle') : t('inventory.brokenCount', { count: item.brokenQty })
@@ -109,12 +110,7 @@ export default function WorkerInventory() {
   const countReorder = items.filter(i => i.category === 'Consumabili' && i.minStock > 0 && (i.availableQty ?? i.totalQty) <= i.minStock).length
 
   const filtered = items.filter(i => {
-    const q = search.toLowerCase()
-    const matchSearch = !search ||
-      i.name?.toLowerCase().includes(q) ||
-      i.category?.toLowerCase().includes(q) ||
-      i.brand?.toLowerCase().includes(q)
-    if (!matchSearch) return false
+    if (!matchesSearch(search, i.name, i.category, i.brand)) return false
     if (filter === 'out')     return (i.availableQty ?? i.totalQty) < i.totalQty && !(i.brokenQty > 0)
     if (filter === 'broken')  return (i.brokenQty || 0) > 0
     if (filter === 'defect')  return (i.defectQty || 0) > 0
@@ -126,7 +122,7 @@ export default function WorkerInventory() {
   const advancedFiltersActive = !!(sortBy || filterCategory || filterLocation || filterKitOnly)
   const advancedFiltered = filtered.filter(i => {
     if (filterCategory && i.category !== filterCategory) return false
-    if (filterLocation && !(i.location || '').toLowerCase().includes(filterLocation.trim().toLowerCase())) return false
+    if (filterLocation && !matchesSearch(filterLocation, i.location)) return false
     if (filterKitOnly && !i.isBundle) return false
     return true
   })

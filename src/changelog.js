@@ -7,6 +7,27 @@
 // piccolo avviso di riserva quando non c'è nessuna voce nuova da mostrare).
 export const CHANGELOG = [
   {
+    version: '2026-12-15',
+    it: {
+      title: 'Novità di oggi',
+      items: [
+        'Liste di carico: con più liste in un evento, il filtro "Tutte" unisce lo stesso oggetto in una riga sola (5 cavi + 5 cavi = 10 cavi, con sotto da quale lista vengono). Pronto, Carico e Rientro e la scansione valgono per tutte le righe unite. Vale anche per i Freelance, che ora hanno gli stessi filtri per lista',
+        'Ricerca più tollerante ovunque (personale, aggiunta oggetti, inventario, calendario...): non contano spazi, accenti e trattini, quindi "Cavo 32A", "32 A" e "cavo32a" trovano lo stesso oggetto, come "leon" e "Léon"',
+        'Aggiungi oggetti: dopo aver scelto un oggetto sparisce dall\'elenco; se lo cerchi di nuovo lo vedi in verde con "Già selezionato" o "Già in lista"',
+        'Scanner dei magazzinieri: le categorie già finite vanno in fondo alla lista, così quello che resta da preparare è tutto in alto',
+      ],
+    },
+    en: {
+      title: "Today's updates",
+      items: [
+        'Load lists: with several lists in an event, the "All" filter merges the same item into one row (5 cables + 5 cables = 10 cables, with the lists they come from underneath). Ready, Load and Return and scanning apply to all merged rows. Freelancers get it too, with the same list filters',
+        'More forgiving search everywhere (staff, adding items, inventory, calendar...): spaces, accents and hyphens no longer matter, so "Cavo 32A", "32 A" and "cavo32a" find the same item, just like "leon" and "Léon"',
+        'Add items: a chosen item disappears from the list; search for it again and it shows in green as "Already selected" or "Already in list"',
+        'Warehouse scanner: finished categories move to the bottom of the list, so what is left to prepare is all at the top',
+      ],
+    },
+  },
+  {
     version: '2026-12-02',
     it: {
       title: 'Novità di oggi',
