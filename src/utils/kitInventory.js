@@ -1,4 +1,4 @@
-import { doc, getDoc, updateDoc, deleteDoc, runTransaction, writeBatch, serverTimestamp } from 'firebase/firestore'
+import { doc, getDoc, getDocs, collection, query, where, updateDoc, deleteDoc, runTransaction, writeBatch, serverTimestamp } from 'firebase/firestore'
 import { db, auth } from '../firebase'
 import { deleteEventFromGoogle, pushEventToGoogle } from './googleCalendar'
 import { todayStr } from './workHours'
@@ -210,6 +210,45 @@ export const deleteEventWithInventoryCheck = async ({ event, confirm, t }) => {
   // da lì restava "orfano" su Google. Unico punto da cui si cancella un
   // evento, così la pulizia vale ovunque senza doverla ripetere.
   deleteEventFromGoogle(event.googleEventId)
+}
+
+// Elimina l'intera serie ricorrente di `event`: tutte le occorrenze che non sono ancora finite (più quella aperta),
+// quelle già passate restano com'erano perché sono la storia di eventi fatti davvero. Una sola conferma e una sola
+// domanda sulla giacenza delle righe ancora fuori (come deleteEventWithInventoryCheck, ma per tutta la serie).
+// Ogni occorrenza finisce in `deletedEvents` e si può ripristinare dall'Archivio. Ritorna quante ne ha eliminate
+// (0 se l'admin ha annullato).
+export const deleteSeriesWithInventoryCheck = async ({ event, confirm, t }) => {
+  const snap = await getDocs(query(collection(db, 'events'), where('teamId', '==', event.teamId), where('seriesId', '==', event.seriesId)))
+  const today = todayStr()
+  const lastDay = e => (e.dateEnd && e.dateEnd >= e.date ? e.dateEnd : e.date)
+  const occurrences = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(e => e.id === event.id || lastDay(e) >= today)
+  if (!occurrences.length) return 0
+  if (!(await confirm({ title: t('events.confirmDeleteWholeSeriesTitle'), message: t('events.confirmDeleteWholeSeriesMessage', { count: occurrences.length }), confirmLabel: t('calendar.confirmDeleteEventLabel'), danger: true }))) return 0
+
+  const withUnreturned = occurrences.filter(e => getUnreturnedLoadedItems(e).length > 0)
+  const unreturnedCount = withUnreturned.reduce((sum, e) => sum + getUnreturnedLoadedItems(e).length, 0)
+  let inventoryRestored = false
+  if (unreturnedCount > 0) {
+    const reset = await confirm({
+      title: t('common.unreturnedItemsTitle'),
+      message: t('common.unreturnedItemsMessage', { count: unreturnedCount }),
+      cancelLabel: t('common.markAsMissingLabel'),
+      confirmLabel: t('common.resetStockLabel'),
+    })
+    if (reset) { for (const e of withUnreturned) await restoreEventInventory(e); inventoryRestored = true }
+  }
+
+  // Le scritture di un gruppo sono atomiche (massimo 500 per gruppo: due per occorrenza)
+  for (let i = 0; i < occurrences.length; i += 200) {
+    const batch = writeBatch(db)
+    occurrences.slice(i, i + 200).forEach(({ id, ...data }) => {
+      batch.set(doc(db, 'deletedEvents', id), { ...data, deletedAt: serverTimestamp(), deletedBy: auth.currentUser?.uid || null, inventoryRestored })
+      batch.delete(doc(db, 'events', id))
+    })
+    await batch.commit()
+  }
+  occurrences.forEach(e => deleteEventFromGoogle(e.googleEventId))
+  return occurrences.length
 }
 
 // Riporta tra gli eventi un evento eliminato (stesso id, quindi le assegnazioni del personale tornano collegate). Se al

@@ -6,6 +6,7 @@ import { db } from '../firebase'
 import { collection, query, orderBy, onSnapshot, doc, updateDoc, addDoc, deleteDoc, deleteField, serverTimestamp, where } from 'firebase/firestore'
 import EditButton from '../components/EditButton'
 import DeleteButton from '../components/DeleteButton'
+import SaveButton from '../components/SaveButton'
 import { Pin, User, List, Wrench, Check, Search, Clock } from '../components/Icon'
 import { eventHoursLabel, phaseHoursLabel, isRentLastDay, eventTimeForDay, DEFAULT_START, DEFAULT_END } from '../utils/assignmentTimes'
 import { useModalDrag } from '../hooks/useModalDrag'
@@ -326,51 +327,55 @@ export default function Calendar() {
     setEditingAbsenceId(null)
   }
 
+  // Scrive le modifiche senza chiudere il form; true = salvato, lancia in caso di errore. Il bottone "Salva"
+  // (SaveButton) mostra loader → spunta (poi chiude) o rosso con la X; vedi anche saveEdit per chi chiude subito.
+  const persistEdit = async () => {
+    if (!editForm.name.trim() || !editForm.date) return false
+    // Evento su più giorni aperto da un giorno: l'orario cambia solo quello (dayTimes.<data>); gli altri restano.
+    const perDay = !!editForm.dayDate && !editForm.applyAll
+    const day = editForm.dayDate
+    const updated = {
+      name: editForm.name.trim(), date: editForm.date,
+      dateEnd: editForm.dateEnd || null,
+      ...(perDay ? {} : { allDay: editForm.allDay, timeStart: editForm.allDay ? null : (editForm.timeStart || null), timeEnd: editForm.allDay ? null : (editForm.timeEnd || null) }),
+      location: editForm.location.trim(), notes: editForm.notes.trim(),
+      // Evento ↔ rent/install: solo un'etichetta che sposta la lista di carico di sezione (vedi Events.jsx), non tocca articoli né stato del carico.
+      type: editForm.type || 'event',
+      phases: editForm.phases || {},
+      quoteRef: (editForm.quoteRef || '').trim(),
+      updatedAt: serverTimestamp(),
+      eventManager: {
+        name: (editForm.managerName || '').trim(), phone: (editForm.managerPhone || '').trim(), email: (editForm.managerEmail || '').trim(),
+      },
+    }
+    let dayChange = null
+    if (perDay) {
+      const dayAllDay = editForm.dayAllDay !== false
+      const [oldS, oldE] = eventTimeForDay(editingEvent, day)
+      if (dayAllDay) {
+        // senza un orario proprio il giorno prende quello dell'evento: se quello non è "tutto il giorno" serve un segno esplicito
+        const [defS, defE] = eventTimeForDay({ ...editingEvent, dayTimes: undefined }, day)
+        const needsMarker = !(defS === DEFAULT_START && defE === DEFAULT_END)
+        updated[`dayTimes.${day}`] = needsMarker ? { timeStart: DEFAULT_START, timeEnd: DEFAULT_END } : deleteField()
+        dayChange = { old: [oldS, oldE], next: [DEFAULT_START, DEFAULT_END] }
+      } else if (editForm.dayTimeStart && editForm.dayTimeEnd) {
+        updated[`dayTimes.${day}`] = { timeStart: editForm.dayTimeStart, timeEnd: editForm.dayTimeEnd }
+        dayChange = { old: [oldS, oldE], next: [editForm.dayTimeStart, editForm.dayTimeEnd] }
+      }
+    }
+    await awaitIfOnline(updateDoc(doc(db, 'events', editingEvent.id), updated), isOnline)
+    pushEventToGoogle(editingEvent.id)
+    if (updated.eventManager.name) rememberEventManager(teamId, user.uid, updated.eventManager).catch(() => {})
+    if (perDay) {
+      if (dayChange) notifyEventTimeChangedIfNeeded(editingEvent.id, { name: updated.name, timeStart: dayChange.old[0], timeEnd: dayChange.old[1] }, { name: updated.name, timeStart: dayChange.next[0], timeEnd: dayChange.next[1] })
+    } else notifyEventTimeChangedIfNeeded(editingEvent.id, editingEvent, updated)
+    if (!isOnline) showToast(t('common.savedOfflineToast'))
+    return true
+  }
+  // Salva e chiude subito (chiusura del form con modifiche → "vuoi salvare?")
   const saveEdit = async () => {
-    if (!editForm.name.trim() || !editForm.date) return
     setSaving(true)
-    try {
-      // Evento su più giorni aperto da un giorno: l'orario cambia solo quello (dayTimes.<data>); gli altri restano.
-      const perDay = !!editForm.dayDate && !editForm.applyAll
-      const day = editForm.dayDate
-      const updated = {
-        name: editForm.name.trim(), date: editForm.date,
-        dateEnd: editForm.dateEnd || null,
-        ...(perDay ? {} : { allDay: editForm.allDay, timeStart: editForm.allDay ? null : (editForm.timeStart || null), timeEnd: editForm.allDay ? null : (editForm.timeEnd || null) }),
-        location: editForm.location.trim(), notes: editForm.notes.trim(),
-        // Evento ↔ rent/install: solo un'etichetta che sposta la lista di carico di sezione (vedi Events.jsx), non tocca articoli né stato del carico.
-        type: editForm.type || 'event',
-        phases: editForm.phases || {},
-        quoteRef: (editForm.quoteRef || '').trim(),
-        updatedAt: serverTimestamp(),
-        eventManager: {
-          name: (editForm.managerName || '').trim(), phone: (editForm.managerPhone || '').trim(), email: (editForm.managerEmail || '').trim(),
-        },
-      }
-      let dayChange = null
-      if (perDay) {
-        const dayAllDay = editForm.dayAllDay !== false
-        const [oldS, oldE] = eventTimeForDay(editingEvent, day)
-        if (dayAllDay) {
-          // senza un orario proprio il giorno prende quello dell'evento: se quello non è "tutto il giorno" serve un segno esplicito
-          const [defS, defE] = eventTimeForDay({ ...editingEvent, dayTimes: undefined }, day)
-          const needsMarker = !(defS === DEFAULT_START && defE === DEFAULT_END)
-          updated[`dayTimes.${day}`] = needsMarker ? { timeStart: DEFAULT_START, timeEnd: DEFAULT_END } : deleteField()
-          dayChange = { old: [oldS, oldE], next: [DEFAULT_START, DEFAULT_END] }
-        } else if (editForm.dayTimeStart && editForm.dayTimeEnd) {
-          updated[`dayTimes.${day}`] = { timeStart: editForm.dayTimeStart, timeEnd: editForm.dayTimeEnd }
-          dayChange = { old: [oldS, oldE], next: [editForm.dayTimeStart, editForm.dayTimeEnd] }
-        }
-      }
-      await awaitIfOnline(updateDoc(doc(db, 'events', editingEvent.id), updated), isOnline)
-      pushEventToGoogle(editingEvent.id)
-      if (updated.eventManager.name) rememberEventManager(teamId, user.uid, updated.eventManager).catch(() => {})
-      if (perDay) {
-        if (dayChange) notifyEventTimeChangedIfNeeded(editingEvent.id, { name: updated.name, timeStart: dayChange.old[0], timeEnd: dayChange.old[1] }, { name: updated.name, timeStart: dayChange.next[0], timeEnd: dayChange.next[1] })
-      } else notifyEventTimeChangedIfNeeded(editingEvent.id, editingEvent, updated)
-      if (!isOnline) showToast(t('common.savedOfflineToast'))
-      setEditingEvent(null)
-    } finally { setSaving(false) }
+    try { if (await persistEdit()) setEditingEvent(null) } finally { setSaving(false) }
   }
 
   const deleteEvent = async (e, ev) => {
@@ -1115,7 +1120,7 @@ export default function Calendar() {
           isAdmin={isAdmin} onEditAbsence={openEditAbsence}
           onDeleteAbsence={async () => { if (await removeAbsence(editingAbsenceId)) { closeAbsenceModal(); return true } return false }}
           editingEvent={editingEvent} editForm={editForm} setEditForm={setEditForm}
-          onSaveEdit={saveEdit} saving={saving} onCancelEdit={() => setEditingEvent(null)}
+          onSaveEdit={persistEdit} saving={saving} onCancelEdit={() => setEditingEvent(null)}
           onDeleteEvent={async e => { if (await deleteEvent(e, editingEvent)) setEditingEvent(null) }}
         />
       )}
@@ -1495,12 +1500,13 @@ export default function Calendar() {
             <h2>{t('calendar.editEventTitle')}</h2>
             {/* Stessi campi della colonna desktop (EventFormFields). */}
             <div className="rc-ev-form" style={{ display:'flex', flexDirection:'column', gap:16 }}>
-              <EventFormFields form={editForm} setForm={setEditForm} idp="cal-edit" teamId={teamId} today={todayStr} useRange showType={canChangeType(editingEvent)} />
+              <EventFormFields form={editForm} setForm={setEditForm} idp="cal-edit" teamId={teamId} today={todayStr} useRange showType={canChangeType(editingEvent)} repeatSource={editingEvent} onSeriesDeleted={() => setEditingEvent(null)} />
             </div>
-            <button onClick={saveEdit} className="btn btn-primary btn-full" style={{ marginTop:20 }}
+            <SaveButton onSave={persistEdit} onDone={() => setEditingEvent(null)} onError={editDrag.triggerJiggle} errorFeedback
+              className="btn btn-primary btn-full" style={{ marginTop:20 }}
               disabled={saving || !editForm.name?.trim() || !editForm.date}>
-              {saving ? t('common.saving') : t('calendar.saveChanges')}
-            </button>
+              {t('calendar.saveChanges')}
+            </SaveButton>
           </div>
         </div>
       )}

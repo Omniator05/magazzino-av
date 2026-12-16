@@ -6,8 +6,9 @@ import { db } from '../firebase'
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore'
 import { useModalDrag } from '../hooks/useModalDrag'
 import { useModalScrollLock } from '../hooks/useModalScrollLock'
+import SaveButton from './SaveButton'
 import EventFormFields from './EventFormFields'
-import { generateDates } from '../utils/recurrence'
+import { generateDates, shiftedDates } from '../utils/recurrence'
 import { pushEventToGoogle } from '../utils/googleCalendar'
 import { notifyTeamPush } from '../utils/pushNotifications'
 import { rememberEventManager } from '../utils/eventManagers'
@@ -56,6 +57,9 @@ export default function CreateEventFlow({ open, onClose, initialDate, skipChoice
   const formBase = useRef('')   // fotografia del modulo all'apertura: serve a sapere se hai cambiato qualcosa
   const [form, setForm] = useState(() => blankForm(initialDate))
   const [saving, setSaving] = useState(false)
+  // Avanzamento della creazione: se si ferma a metà (rete, permessi) e si riprova, ciò che esiste già
+  // (l'evento principale, le copie già scritte) non si rifà. Si azzera a ogni apertura del form.
+  const progress = useRef(null)
   // Liste di carico aggiuntive portate da un evento d'archivio usato come template
   const [pendingLists, setPendingLists] = useState({ lists: [], mainListName: '' })
   // Di norma un flusso con lista già pronta (template) non offre il toggle
@@ -68,11 +72,13 @@ export default function CreateEventFlow({ open, onClose, initialDate, skipChoice
       const initial = { ...blankForm(initialDate), name: skipChoice.name || '' }
       formBase.current = JSON.stringify(initial)
       setForm(initial)
+      progress.current = null
       setPendingTemplateItems(skipChoice.items || [])
       setPendingLists({ lists: skipChoice.lists || [], mainListName: skipChoice.mainListName || '' })
     } else {
       // skipChoice === 'blank' (ogni chiamante lo passa — vedi Calendar.jsx/
       // Events.jsx) o comunque non un oggetto template: form vuoto.
+      progress.current = null
       setPendingTemplateItems(null)
       setPendingLists({ lists: [], mainListName: '' })
       const initial = blankForm(initialDate)
@@ -91,30 +97,35 @@ export default function CreateEventFlow({ open, onClose, initialDate, skipChoice
     : (form.recurrence !== 'never' && form.date && form.endDate
       ? generateDates(form.date, form.recurrence, form.endDate) : [])
 
-  const saveEvent = async () => {
-    if (!form.name.trim() || !form.date) return
-    setSaving(true)
-    try {
-      const seriesId = form.recurrence !== 'never' && futureDates.length > 0
-        ? `${Date.now()}-${Math.random().toString(36).slice(2)}` : null
-      const base = {
-        name: form.name.trim(), location: form.location.trim(),
-        notes: form.notes.trim(), dateEnd: form.dateEnd || null,
-        allDay: form.allDay, timeStart: form.allDay ? null : (form.timeStart || null), timeEnd: form.allDay ? null : (form.timeEnd || null),
-        items: pendingTemplateItems || [],
-        lists: pendingTemplateItems ? pendingLists.lists : [],
-        mainListName: pendingTemplateItems ? pendingLists.mainListName : '',
-        teamId,
-        createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: user.uid,
-        recurrence: form.recurrence, seriesId,
-        type: form.type || 'event',
-        phases: form.phases || {},
-        quoteRef: form.quoteRef.trim(),
-        eventManager: {
-          name: form.managerName.trim(), phone: form.managerPhone.trim(), email: form.managerEmail.trim(),
-        },
-      }
+  // Scrive l'evento (e le copie della serie) e ritorna l'id del principale; null se mancano nome o data.
+  // Lancia in caso di errore: chi chiama decide come mostrarlo.
+  const createAll = async () => {
+    if (!form.name.trim() || !form.date) return null
+    const p = progress.current || (progress.current = {
+      id: null, done: new Set(),
+      seriesId: form.recurrence !== 'never' && futureDates.length > 0 ? `${Date.now()}-${Math.random().toString(36).slice(2)}` : null,
+    })
+    const seriesId = p.seriesId
+    const base = {
+      name: form.name.trim(), location: form.location.trim(),
+      notes: form.notes.trim(), dateEnd: form.dateEnd || null,
+      allDay: form.allDay, timeStart: form.allDay ? null : (form.timeStart || null), timeEnd: form.allDay ? null : (form.timeEnd || null),
+      items: pendingTemplateItems || [],
+      lists: pendingTemplateItems ? pendingLists.lists : [],
+      mainListName: pendingTemplateItems ? pendingLists.mainListName : '',
+      teamId,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: user.uid,
+      recurrence: form.recurrence, seriesId,
+      type: form.type || 'event',
+      phases: form.phases || {},
+      quoteRef: form.quoteRef.trim(),
+      eventManager: {
+        name: form.managerName.trim(), phone: form.managerPhone.trim(), email: form.managerEmail.trim(),
+      },
+    }
+    if (!p.id) {
       const ref = await addDoc(collection(db, 'events'), { ...base, date: form.date })
+      p.id = ref.id
       pushEventToGoogle(ref.id)
       if (base.eventManager.name) rememberEventManager(teamId, user.uid, base.eventManager).catch(() => {})
       // Solo admin, solo una volta (anche se ricorrente — un digest per ogni
@@ -126,14 +137,25 @@ export default function CreateEventFlow({ open, onClose, initialDate, skipChoice
         url: `/events/${ref.id}`,
         audience: { type: 'admins' },
       })
-      for (const date of futureDates) {
-        const r = await addDoc(collection(db, 'events'), { ...base, date, createdAt: serverTimestamp(), updatedAt: serverTimestamp() })
-        pushEventToGoogle(r.id)
-      }
-      onCreated?.(ref.id, { fromTemplate: !!pendingTemplateItems })
-      onClose?.()
-    } finally { setSaving(false) }
+    }
+    for (const date of futureDates) {
+      if (p.done.has(date)) continue
+      // Fine e montaggio/smontaggio seguono la data di ogni occorrenza (vedi shiftedDates)
+      const r = await addDoc(collection(db, 'events'), { ...base, ...shiftedDates({ ...base, date: form.date }, date), createdAt: serverTimestamp(), updatedAt: serverTimestamp() })
+      p.done.add(date)
+      pushEventToGoogle(r.id)
+    }
+    return p.id
   }
+  const finish = (id) => { onCreated?.(id, { fromTemplate: !!pendingTemplateItems }); onClose?.() }
+
+  // Salvataggio "automatico" (chiusura con modulo compilato → "vuoi salvare?"): crea e chiude subito
+  const saveEvent = async () => {
+    setSaving(true)
+    try { const id = await createAll(); if (id) finish(id) } finally { setSaving(false) }
+  }
+  // Bottone "Crea": loader → spunta (poi si chiude) o rosso con la X; true = tutto creato
+  const createWithFeedback = async () => (await createAll()) != null
 
   // Colonna "Nuovo evento": col clic fuori chiude solo se non hai scritto niente, altrimenti chiede se salvare
   const flowGuard = useUnsavedGuard(() => open && JSON.stringify(form) !== formBase.current)
@@ -169,13 +191,13 @@ export default function CreateEventFlow({ open, onClose, initialDate, skipChoice
             </div>
             </div>
             <div className="rc-drawer-foot rc-dc">
-            <button onClick={saveEvent} className="btn btn-primary btn-full" style={{ marginTop:20 }}
+            <SaveButton onSave={createWithFeedback} onDone={() => finish(progress.current?.id)} onError={formDrag.triggerJiggle} errorFeedback
+              className="btn btn-primary btn-full" style={{ marginTop:20 }}
               disabled={saving || !form.name.trim() || !form.date}>
-              {saving ? t('common.saving')
-                : pendingTemplateItems ? t('events.createFromTemplateAndGo')
+              {pendingTemplateItems ? t('events.createFromTemplateAndGo')
                 : futureDates.length > 0 ? t('events.createMultiple', { count: futureDates.length + 1 })
                 : t('calendar.createEvent')}
-            </button>
+            </SaveButton>
             </div>
           </div>
         </div>

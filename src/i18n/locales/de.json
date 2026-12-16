@@ -648,7 +648,9 @@
     "availabilityCheckStockNone": "Keiner verfügbar – alle bereits außerhalb des Lagers",
     "dmxChannelsLabel": "DMX-Kanäle",
     "dmxChannelsPlaceholder": "z. B. 16",
-    "dmxChannelsValue": "{{value}} Kanäle"
+    "dmxChannelsValue": "{{value}} Kanäle",
+    "categorySearchPlaceholder": "Kategorie suchen…",
+    "categoryNoResults": "Keine Kategorie gefunden"
   },
   "eventDetail": {
     "loading": "Wird geladen …",
@@ -853,7 +855,9 @@
     "pasteCountItems": "{{count}} Artikel",
     "moveToList": "In Liste verschieben",
     "alreadySelectedBadge": "Schon ausgewählt · {{qty}}",
-    "alreadyInListBadge": "Schon in der Liste · {{qty}}"
+    "alreadyInListBadge": "Schon in der Liste · {{qty}}",
+    "addMoreBadge": "{{count}} weitere hinzufügen · gesamt {{total}}",
+    "addMoreAria": "Zur Auswahl hinzufügen"
   },
   "eventSummary": {
     "timeLabel": "Zeit",
@@ -1344,7 +1348,17 @@
     "statusReturnedCount": "Zurück · {{returned}}/{{total}}",
     "statusInList_one": "{{count}} in der Liste",
     "statusInList_other": "{{count}} in der Liste",
-    "statusToClose": "Abzuschließen"
+    "statusToClose": "Abzuschließen",
+    "repeatExistingLabel": "Diesen Termin wiederholen",
+    "repeatExistingHint": "Erstellt Kopien dieses Termins an anderen Tagen, mit denselben Angaben und derselben Ladeliste. Sie beginnen bei null: nichts bereit, geladen oder zurück und kein Personal zugewiesen.",
+    "repeatExistingCount": "Zu erstellende Kopien: {{count}}",
+    "repeatExistingCreate": "Kopien erstellen ({{count}})",
+    "repeatExistingDone": "Erstellte Kopien: {{count}}",
+    "repeatExistingError": "Etwas ist schiefgelaufen: {{done}} von {{total}} Kopien erstellt. Bitte erneut versuchen.",
+    "deleteSeriesButton": "Ganze Serie löschen",
+    "deleteSeriesError": "Die Serie konnte nicht gelöscht werden. Bitte erneut versuchen.",
+    "confirmDeleteWholeSeriesTitle": "Ganze Serie löschen?",
+    "confirmDeleteWholeSeriesMessage": "Zu löschende Termine: {{count}} (dieser und alle ab heute). Sie bleiben 15 Tage unter den gelöschten Terminen im Archiv. Vergangene Termine der Serie bleiben unberührt."
   },
   "workerScanner": {
     "inOtherList": "In Liste: {{name}}",
@@ -1478,7 +1492,10 @@
     "selectAllCategoryAria": "Alle Artikel in {{name}} auswählen",
     "waitingAdminClose": "Alles zurückgebracht. Warten auf den Abschluss durch einen Admin.",
     "pushRentReturnedTitle": "Miete zurückgebracht",
-    "pushRentReturnedBody": "{{name}}: Alles ist zurück, prüfe es und schließe es ab."
+    "pushRentReturnedBody": "{{name}}: Alles ist zurück, prüfe es und schließe es ab.",
+    "confirmMissingTitle": "Als fehlend markieren?",
+    "confirmMissingMessage": "„{{name}}“ wird als fehlend markiert. Du kannst es in der Zeile wiederherstellen.",
+    "confirmMissingLabel": "Als fehlend markieren"
   },
   "workerInventory": {
     "scan": "📷 Scannen",

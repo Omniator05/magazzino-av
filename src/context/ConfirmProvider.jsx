@@ -40,7 +40,12 @@ export function ConfirmProvider({ children }) {
   // Tastiera: Invio conferma, Esc annulla
   useEffect(() => {
     if (!state) return
+    // Il popup può aprirsi PROPRIO da un tasto (Esc su un modulo con modifiche → "Salvare le modifiche?"):
+    // quello stesso evento sta ancora risalendo verso window e troverebbe subito questo listener, chiudendo il
+    // popup dopo un attimo. Si ignorano quindi i tasti nati prima dell'apertura.
+    const openedAt = performance.now()
     const onKey = (e) => {
+      if (e.timeStamp < openedAt) return
       if (e.key === 'Enter')  { e.preventDefault(); finish(true) }
       if (e.key === 'Escape') { e.preventDefault(); finish(false) }
     }

@@ -2676,6 +2676,7 @@ function BtnSpinner() {
 
 function ChecklistRow({ item, mode }) {
   const { t } = useTranslation()
+  const confirm = useConfirm()
   const { iconOf } = useCategories()
   const [showInfo, setShowInfo]   = useState(false)
   // Pressione prolungata sulla riga: entra in selezione multipla con questa riga
@@ -2702,11 +2703,17 @@ function ChecklistRow({ item, mode }) {
   const startMissingPress = () => {
     missingPressFired.current = false
     missingFillTimer.current = setTimeout(() => setPressingMissing(true), MISSING_FILL_DELAY_MS)
-    missingTriggerTimer.current = setTimeout(() => {
+    missingTriggerTimer.current = setTimeout(async () => {
       missingPressFired.current = true
       setPressingMissing(false)
       if (navigator.vibrate) navigator.vibrate([15, 40, 15, 40, 40])
-      item._onToggleMancante && item._onToggleMancante(item.id)
+      // Capita di tenere premuto per sbaglio: prima di segnare l'oggetto si chiede conferma
+      const ok = await confirm({
+        title: t('workerScanner.confirmMissingTitle'),
+        message: t('workerScanner.confirmMissingMessage', { name: item.name }),
+        confirmLabel: t('workerScanner.confirmMissingLabel'),
+      })
+      if (ok) item._onToggleMancante && item._onToggleMancante(item.id)
     }, MISSING_HOLD_MS)
   }
   // Tenere premuto il bottone "Scarico" segna l'oggetto come rientrato (per

@@ -648,7 +648,9 @@
     "availabilityCheckStockNone": "Nenhum disponível — todos já estão fora do armazém",
     "dmxChannelsLabel": "Canais DMX",
     "dmxChannelsPlaceholder": "ex.: 16",
-    "dmxChannelsValue": "{{value}} canais"
+    "dmxChannelsValue": "{{value}} canais",
+    "categorySearchPlaceholder": "Pesquisar categoria…",
+    "categoryNoResults": "Nenhuma categoria encontrada"
   },
   "eventDetail": {
     "loading": "A carregar...",
@@ -853,7 +855,9 @@
     "pasteCountItems": "{{count}} artigos",
     "moveToList": "Mover para lista",
     "alreadySelectedBadge": "Já selecionado · {{qty}}",
-    "alreadyInListBadge": "Já na lista · {{qty}}"
+    "alreadyInListBadge": "Já na lista · {{qty}}",
+    "addMoreBadge": "Adicionar mais {{count}} · total {{total}}",
+    "addMoreAria": "Adicionar à seleção"
   },
   "eventSummary": {
     "timeLabel": "Horário",
@@ -1344,7 +1348,17 @@
     "statusReturnedCount": "Devolvido · {{returned}}/{{total}}",
     "statusInList_one": "{{count}} na lista",
     "statusInList_other": "{{count}} na lista",
-    "statusToClose": "A fechar"
+    "statusToClose": "A fechar",
+    "repeatExistingLabel": "Repetir este evento",
+    "repeatExistingHint": "Cria cópias deste evento noutras datas, com as mesmas informações e a mesma lista de carga. Começam do zero: nada pronto, carregado ou devolvido e sem pessoal atribuído.",
+    "repeatExistingCount": "Cópias a criar: {{count}}",
+    "repeatExistingCreate": "Criar cópias ({{count}})",
+    "repeatExistingDone": "Cópias criadas: {{count}}",
+    "repeatExistingError": "Algo correu mal: {{done}} de {{total}} cópias criadas. Tente novamente.",
+    "deleteSeriesButton": "Eliminar toda a série",
+    "deleteSeriesError": "Não foi possível eliminar a série. Tente novamente.",
+    "confirmDeleteWholeSeriesTitle": "Eliminar toda a série?",
+    "confirmDeleteWholeSeriesMessage": "Eventos a eliminar: {{count}} (este e os de hoje em diante). Ficam 15 dias nos eliminados do Arquivo. Os eventos já passados da série não são afetados."
   },
   "workerScanner": {
     "inOtherList": "Na lista: {{name}}",
@@ -1478,7 +1492,10 @@
     "selectAllCategoryAria": "Selecionar todos os artigos de {{name}}",
     "waitingAdminClose": "Tudo devolvido. A aguardar que um administrador o feche.",
     "pushRentReturnedTitle": "Aluguer devolvido",
-    "pushRentReturnedBody": "{{name}}: está tudo de volta, verifique e feche."
+    "pushRentReturnedBody": "{{name}}: está tudo de volta, verifique e feche.",
+    "confirmMissingTitle": "Marcar como em falta?",
+    "confirmMissingMessage": "«{{name}}» será marcado como em falta. Pode restaurá-lo a partir da linha.",
+    "confirmMissingLabel": "Marcar em falta"
   },
   "workerInventory": {
     "scan": "📷 Ler",

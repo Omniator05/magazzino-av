@@ -648,7 +648,9 @@
     "availabilityCheckStockNone": "None available — all already out of the warehouse",
     "dmxChannelsLabel": "DMX channels",
     "dmxChannelsPlaceholder": "e.g. 16",
-    "dmxChannelsValue": "{{value}} channels"
+    "dmxChannelsValue": "{{value}} channels",
+    "categorySearchPlaceholder": "Search category…",
+    "categoryNoResults": "No category found"
   },
   "eventDetail": {
     "loading": "Loading...",
@@ -853,7 +855,9 @@
     "pasteCountItems": "{{count}} items",
     "moveToList": "Move to list",
     "alreadySelectedBadge": "Already selected · {{qty}}",
-    "alreadyInListBadge": "Already in list · {{qty}}"
+    "alreadyInListBadge": "Already in list · {{qty}}",
+    "addMoreBadge": "Add {{count}} more · total {{total}}",
+    "addMoreAria": "Add to selection"
   },
   "eventSummary": {
     "timeLabel": "Time",
@@ -1344,7 +1348,17 @@
     "statusReturnedCount": "Returned · {{returned}}/{{total}}",
     "statusInList_one": "{{count}} in list",
     "statusInList_other": "{{count}} in list",
-    "statusToClose": "To close"
+    "statusToClose": "To close",
+    "repeatExistingLabel": "Repeat this event",
+    "repeatExistingHint": "Creates copies of this event on other dates, with the same details and the same load list. They start from scratch: nothing ready, loaded or returned, and no staff assigned.",
+    "repeatExistingCount": "Copies to create: {{count}}",
+    "repeatExistingCreate": "Create copies ({{count}})",
+    "repeatExistingDone": "Copies created: {{count}}",
+    "repeatExistingError": "Something went wrong: {{done}} of {{total}} copies created. Try again.",
+    "deleteSeriesButton": "Delete the whole series",
+    "deleteSeriesError": "Couldn't delete the series. Try again.",
+    "confirmDeleteWholeSeriesTitle": "Delete the whole series?",
+    "confirmDeleteWholeSeriesMessage": "Events to delete: {{count}} (this one and the ones from today onward). They stay in the Archive's deleted events for 15 days. Past events of the series are not touched."
   },
   "workerScanner": {
     "inOtherList": "In list: {{name}}",
@@ -1478,7 +1492,10 @@
     "selectAllCategoryAria": "Select all items in {{name}}",
     "waitingAdminClose": "All returned. Waiting for an admin to close it.",
     "pushRentReturnedTitle": "Rent returned",
-    "pushRentReturnedBody": "{{name}}: everything is back, check it and close it."
+    "pushRentReturnedBody": "{{name}}: everything is back, check it and close it.",
+    "confirmMissingTitle": "Mark as missing?",
+    "confirmMissingMessage": "\"{{name}}\" will be marked as missing. You can restore it from the row.",
+    "confirmMissingLabel": "Mark missing"
   },
   "workerInventory": {
     "scan": "📷 Scan",

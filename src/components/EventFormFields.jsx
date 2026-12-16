@@ -7,6 +7,8 @@ import DateRangeField from './DateRangeField'
 import MultiDateField from './MultiDateField'
 import Picker from './Picker'
 import EventManagerField from './EventManagerField'
+import RepeatExistingPanel from './RepeatExistingPanel'
+import DeleteSeriesButton from './DeleteSeriesButton'
 
 // Corpo del form evento della colonna laterale del Calendario (desktop),
 // condiviso tra creazione e modifica così i due restano identici.
@@ -14,13 +16,19 @@ import EventManagerField from './EventManagerField'
 // poi tre righe retraibili con il riepilogo a destra (Ripetizione, Montaggio/
 // smontaggio, Riferimento e responsabile): si sa cosa contengono senza aprirle,
 // e luogo e note restano vicini ai campi che si usano sempre.
+const REPEAT_ICON = (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <polyline points="17 1 21 5 17 9" /><path d="M3 11V9a4 4 0 0 1 4-4h14" /><polyline points="7 23 3 19 7 15" /><path d="M21 13v2a4 4 0 0 1-4 4H3" />
+  </svg>
+)
+
 const PHASE_CONFIG = [
   { key: 'montaggio', labelKey: 'calendar.legendAssembly', color: '#2563eb', bg: 'var(--c-blue-bg)' },
   { key: 'smontaggio', labelKey: 'calendar.legendDisassembly', color: '#ea580c', bg: 'var(--c-orange-bg)' },
 ]
 
 // Il tipo (evento ↔ rent/install) di un evento esistente si può cambiare, tranne per le occorrenze
-// di una serie ricorrente (ricorrenza e rent sono mutuamente esclusive) e per le scadenze automatiche.
+// di una serie ricorrente (le copie hanno già il loro tipo) e per le scadenze automatiche.
 export const canChangeType = ev => !!ev && !ev.seriesId && !ev.isDeadlineReminder
 
 export const fieldLabel = { display: 'block', fontSize: 11, fontWeight: 800, letterSpacing: '0.4px', color: 'var(--c-ink2)', textTransform: 'uppercase', marginBottom: 6 }
@@ -36,11 +44,12 @@ export function Switch({ on, onChange, label }) {
 
 // Riga retraibile: etichetta a sinistra, riepilogo a destra (grigio, scuro se
 // contiene qualcosa), freccia che ruota. Il contenuto si apre sotto.
-function FormRow({ label, summary, hasValue, open, onToggle, children, last }) {
+function FormRow({ label, icon, summary, hasValue, open, onToggle, children, last }) {
   return (
     <div style={{ borderBottom: last ? 'none' : '1px solid var(--c-fill)' }}>
       <button type="button" onClick={onToggle} aria-expanded={open} className="btn-no-anim"
         style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '13px 14px', background: 'transparent', border: 'none', textAlign: 'left' }}>
+        {icon && <span aria-hidden="true" style={{ display: 'flex', color: hasValue ? '#e63946' : 'var(--c-ink2)', flexShrink: 0 }}>{icon}</span>}
         <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--c-ink)', flexShrink: 0 }}>{label}</span>
         <span style={{ flex: 1, minWidth: 0, textAlign: 'right', fontSize: 13, fontWeight: 600, color: hasValue ? 'var(--c-ink)' : 'var(--c-ink3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{summary}</span>
         <span style={{ color: 'var(--c-ink3)', display: 'flex', flexShrink: 0, transition: 'transform 0.2s ease', transform: open ? 'rotate(90deg)' : 'none' }}>
@@ -54,16 +63,18 @@ function FormRow({ label, summary, hasValue, open, onToggle, children, last }) {
 
 // useRange: un solo selettore di intervallo "booking" al posto della coppia inizio → fine
 // (telefono, dove due campi affiancati sarebbero stretti). autoFocusName: apre subito la tastiera.
-export default function EventFormFields({ form, setForm, idp, teamId, showType, showRecurrence, today, futureDates = [], useRange, autoFocusName }) {
+// repeatSource: l'evento già salvato che si sta modificando; offre "Ripeti questo evento" (copie con altre date) e, se
+// fa parte di una serie, "Elimina l'intera serie" (onSeriesDeleted chiude il form: l'evento non esiste più).
+export default function EventFormFields({ form, setForm, idp, teamId, showType, showRecurrence, repeatSource, onSeriesDeleted, today, futureDates = [], useRange, autoFocusName }) {
   const { t, i18n } = useTranslation()
-  const [open, setOpen] = useState({ repeat: false, phases: false, extra: false })
+  const [open, setOpen] = useState({ repeat: false, repeatExisting: false, phases: false, extra: false })
   const toggle = k => setOpen(o => ({ ...o, [k]: !o[k] }))
   const set = patch => setForm(f => ({ ...f, ...patch }))
   const short = d => formatDate(d + 'T12:00:00', { day: 'numeric', month: 'short' }, i18n.language)
 
   const isInstall = form.type === 'installation'
   const recurrence = form.recurrence || 'never'
-  const recurrenceOptions = (isInstall ? ['never', 'custom'] : ['never', 'daily', 'weekly', 'monthly', 'yearly', 'custom'])
+  const recurrenceOptions = ['never', 'daily', 'weekly', 'monthly', 'yearly', 'custom']
     .map(value => ({ value, label: t(`events.recurrence${value[0].toUpperCase()}${value.slice(1)}`) }))
   const recurrenceLabel = t(`events.recurrence${recurrence[0].toUpperCase()}${recurrence.slice(1)}`)
   const repeatSummary = recurrence === 'never' ? recurrenceLabel
@@ -84,7 +95,7 @@ export default function EventFormFields({ form, setForm, idp, teamId, showType, 
             style={{ flex: 1, padding: 8, borderRadius: 9, fontWeight: 700, fontSize: 12.5, background: !isInstall ? 'var(--c-surface)' : 'transparent', color: !isInstall ? 'var(--c-ink)' : 'var(--c-ink2)', border: 'none' }}>
             {t('events.typeEvent')}
           </button>
-          <button type="button" onClick={() => set({ type: 'installation', recurrence: 'never', endDate: '', customDates: [] })} aria-pressed={isInstall}
+          <button type="button" onClick={() => set({ type: 'installation' })} aria-pressed={isInstall}
             style={{ flex: 1, padding: 8, borderRadius: 9, fontWeight: 700, fontSize: 12.5, background: isInstall ? 'var(--c-violet-bg)' : 'transparent', color: isInstall ? '#5b4fcf' : 'var(--c-ink2)', border: 'none' }}>
             {t('events.typeInstallation')}
           </button>
@@ -142,40 +153,42 @@ export default function EventFormFields({ form, setForm, idp, teamId, showType, 
         </div>
       </div>
 
+      {showRecurrence && (
+        <div style={{ border: '1px solid var(--c-line)', borderRadius: 14, background: 'var(--c-surface)' }}>
+        <FormRow label={t('events.repeatLabel')} icon={REPEAT_ICON} summary={repeatSummary} last hasValue={recurrence !== 'never'} open={open.repeat} onToggle={() => toggle('repeat')}>
+          <Picker value={recurrence} options={recurrenceOptions} ariaLabel={t('events.repeatLabel')} onChange={v => set({ recurrence: v, endDate: '', customDates: [] })} />
+          {recurrence === 'custom' ? (
+            <div>
+              <span style={fieldLabel}>{t('events.customDatesLabel')}</span>
+              <MultiDateField dates={form.customDates || []} anchorDate={form.date} onChange={v => set({ customDates: v })} />
+            </div>
+          ) : recurrence !== 'never' && (
+            <div>
+              <span style={fieldLabel}>{t('events.repeatEndLabel')}</span>
+              <DateField value={form.endDate || ''} min={form.date || today} onChange={v => set({ endDate: v })} />
+            </div>
+          )}
+          {futureDates.length > 0 && (
+            <div style={{ background: 'rgba(79,195,247,0.08)', border: '1px solid rgba(79,195,247,0.2)', borderRadius: 10, padding: '10px 14px' }}>
+              <p style={{ color: 'var(--blue)', fontSize: 13, fontWeight: 700 }}>{t('events.totalEventsCount', { count: futureDates.length + 1 })}</p>
+              <p style={{ color: 'var(--c-ink2)', fontSize: 12, marginTop: 3 }}>
+                {t('workerCalendar.dateRange', {
+                  start: formatDate([form.date, ...futureDates].sort().at(0) + 'T12:00:00', { day: 'numeric', month: 'long', year: 'numeric' }, i18n.language),
+                  end: formatDate([form.date, ...futureDates].sort().at(-1) + 'T12:00:00', { day: 'numeric', month: 'long', year: 'numeric' }, i18n.language),
+                })}
+              </p>
+            </div>
+          )}
+        </FormRow>
+        </div>
+      )}
+
       <div>
         <label htmlFor={`${idp}-notes`} style={fieldLabel}>{t('calendar.notesLabel')}</label>
         <textarea id={`${idp}-notes`} value={form.notes || ''} onChange={e => set({ notes: e.target.value })} placeholder={t('events.notesPlaceholder')} rows={2} />
       </div>
 
       <div style={{ border: '1px solid var(--c-line)', borderRadius: 14, background: 'var(--c-surface)' }}>
-        {showRecurrence && (
-          <FormRow label={t('events.repeatLabel')} summary={repeatSummary} hasValue={recurrence !== 'never'} open={open.repeat} onToggle={() => toggle('repeat')}>
-            <Picker value={recurrence} options={recurrenceOptions} ariaLabel={t('events.repeatLabel')} onChange={v => set({ recurrence: v, endDate: '', customDates: [] })} />
-            {recurrence === 'custom' ? (
-              <div>
-                <span style={fieldLabel}>{t('events.customDatesLabel')}</span>
-                <MultiDateField dates={form.customDates || []} anchorDate={form.date} onChange={v => set({ customDates: v })} />
-              </div>
-            ) : recurrence !== 'never' && (
-              <div>
-                <span style={fieldLabel}>{t('events.repeatEndLabel')}</span>
-                <DateField value={form.endDate || ''} min={form.date || today} onChange={v => set({ endDate: v })} />
-              </div>
-            )}
-            {futureDates.length > 0 && (
-              <div style={{ background: 'rgba(79,195,247,0.08)', border: '1px solid rgba(79,195,247,0.2)', borderRadius: 10, padding: '10px 14px' }}>
-                <p style={{ color: 'var(--blue)', fontSize: 13, fontWeight: 700 }}>{t('events.totalEventsCount', { count: futureDates.length + 1 })}</p>
-                <p style={{ color: 'var(--c-ink2)', fontSize: 12, marginTop: 3 }}>
-                  {t('workerCalendar.dateRange', {
-                    start: formatDate([form.date, ...futureDates].sort().at(0) + 'T12:00:00', { day: 'numeric', month: 'long', year: 'numeric' }, i18n.language),
-                    end: formatDate([form.date, ...futureDates].sort().at(-1) + 'T12:00:00', { day: 'numeric', month: 'long', year: 'numeric' }, i18n.language),
-                  })}
-                </p>
-              </div>
-            )}
-          </FormRow>
-        )}
-
         {!isInstall && (
           <FormRow label={t('calendar.phasesLabel')} summary={phaseParts.length ? phaseParts.join(' · ') : '—'} hasValue={phaseParts.length > 0} open={open.phases} onToggle={() => toggle('phases')}>
             {PHASE_CONFIG.map(p => (
@@ -187,6 +200,12 @@ export default function EventFormFields({ form, setForm, idp, teamId, showType, 
                 </div>
               </div>
             ))}
+          </FormRow>
+        )}
+
+        {repeatSource?.id && !repeatSource.isDeadlineReminder && (
+          <FormRow label={t('events.repeatExistingLabel')} icon={REPEAT_ICON} summary="—" open={open.repeatExisting} onToggle={() => toggle('repeatExisting')}>
+            <RepeatExistingPanel event={repeatSource} today={today} />
           </FormRow>
         )}
 
@@ -202,6 +221,8 @@ export default function EventFormFields({ form, setForm, idp, teamId, showType, 
           </div>
         </FormRow>
       </div>
+
+      {repeatSource?.seriesId && !repeatSource.isDeadlineReminder && <DeleteSeriesButton event={repeatSource} onDone={onSeriesDeleted} />}
     </>
   )
 }

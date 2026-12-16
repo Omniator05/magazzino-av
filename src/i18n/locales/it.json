@@ -648,7 +648,9 @@
     "availabilityCheckStockNone": "Nessuno disponibile — sono tutti già fuori dal magazzino",
     "dmxChannelsLabel": "Canali DMX",
     "dmxChannelsPlaceholder": "es. 16",
-    "dmxChannelsValue": "{{value}} canali"
+    "dmxChannelsValue": "{{value}} canali",
+    "categorySearchPlaceholder": "Cerca categoria…",
+    "categoryNoResults": "Nessuna categoria trovata"
   },
   "eventDetail": {
     "loading": "Caricamento...",
@@ -853,7 +855,9 @@
     "pasteCountItems": "{{count}} oggetti",
     "moveToList": "Sposta in lista",
     "alreadySelectedBadge": "Già selezionato · {{qty}}",
-    "alreadyInListBadge": "Già in lista · {{qty}}"
+    "alreadyInListBadge": "Già in lista · {{qty}}",
+    "addMoreBadge": "Aggiungerne altre {{count}} · totale {{total}}",
+    "addMoreAria": "Aggiungi alla selezione"
   },
   "eventSummary": {
     "timeLabel": "Orario",
@@ -1344,7 +1348,17 @@
     "statusReturnedCount": "Rientrati · {{returned}}/{{total}}",
     "statusInList_one": "{{count}} in lista",
     "statusInList_other": "{{count}} in lista",
-    "statusToClose": "Da chiudere"
+    "statusToClose": "Da chiudere",
+    "repeatExistingLabel": "Ripeti questo evento",
+    "repeatExistingHint": "Crea copie di questo evento nelle altre date, con le stesse informazioni e la stessa lista di carico. Ripartono da zero: niente pronto, caricato o rientrato e niente personale assegnato.",
+    "repeatExistingCount": "Copie da creare: {{count}}",
+    "repeatExistingCreate": "Crea copie ({{count}})",
+    "repeatExistingDone": "Copie create: {{count}}",
+    "repeatExistingError": "Qualcosa non è andato: create {{done}} copie su {{total}}. Riprova.",
+    "deleteSeriesButton": "Elimina l'intera serie",
+    "deleteSeriesError": "Non sono riuscito a eliminare la serie. Riprova.",
+    "confirmDeleteWholeSeriesTitle": "Eliminare l'intera serie?",
+    "confirmDeleteWholeSeriesMessage": "Eventi da eliminare: {{count}} (questo e quelli da oggi in poi). Restano tra gli eliminati dell'Archivio per 15 giorni. Gli eventi della serie già passati non vengono toccati."
   },
   "workerScanner": {
     "inOtherList": "Nella lista: {{name}}",
@@ -1478,7 +1492,10 @@
     "selectAllCategoryAria": "Seleziona tutti gli oggetti di {{name}}",
     "waitingAdminClose": "Tutto rientrato. In attesa della chiusura da parte di un admin.",
     "pushRentReturnedTitle": "Rent rientrato",
-    "pushRentReturnedBody": "{{name}}: è tornato tutto, da verificare e chiudere."
+    "pushRentReturnedBody": "{{name}}: è tornato tutto, da verificare e chiudere.",
+    "confirmMissingTitle": "Segnare come mancante?",
+    "confirmMissingMessage": "«{{name}}» verrà segnato come mancante. Potrai ripristinarlo dalla riga.",
+    "confirmMissingLabel": "Segna mancante"
   },
   "workerInventory": {
     "scan": "📷 Scansiona",

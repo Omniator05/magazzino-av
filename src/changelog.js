@@ -7,6 +7,33 @@
 // piccolo avviso di riserva quando non c'è nessuna voce nuova da mostrare).
 export const CHANGELOG = [
   {
+    version: '2026-12-16',
+    it: {
+      title: 'Novità di oggi',
+      items: [
+        'Calendario: "Ripeti" è più visibile nel form di creazione, e funziona anche per Rent/Install (ogni giorno, settimana, mese, anno). Le copie di una serie ora spostano anche la data di fine e il montaggio/smontaggio',
+        'Eventi già esistenti: nel form di modifica c\'è "Ripeti questo evento" per crearne copie in altre date, e per le serie "Elimina l\'intera serie" (da oggi in poi, gli eventi già passati restano)',
+        'Tutti i bottoni "Crea" e "Salva modifiche" degli eventi mostrano un caricamento, poi una spunta verde; se qualcosa va storto diventano rossi con una X. Se una serie si ferma a metà, riprovando non si creano doppioni',
+        'Liste di carico: un oggetto già in lista resta verde con "Già in lista" e il numero modificabile. Cambiando il numero la spunta torna un "+" per aggiungerne altri, che si sommano alla riga esistente (3 + 2 = 5)',
+        'Scanner dei magazzinieri: tenendo premuto "Carico" per segnare un oggetto mancante, ora compare prima la domanda "Segnare come mancante?"',
+        'Inventario: scegliendo la categoria (e nel filtro) puoi scrivere per cercare ("corr" porta su Corrente) e premere Invio. Funziona con la tastiera in tutti gli elenchi a tendina. Nuove animazioni su "Nuovo oggetto" e "Nuovo kit"',
+        'Corretto: premendo Esc con modifiche non salvate, la domanda "Salvare le modifiche?" non si chiude più da sola',
+      ],
+    },
+    en: {
+      title: "Today's updates",
+      items: [
+        'Calendar: "Repeat" is easier to find in the create form, and now works for Rent/Install too (daily, weekly, monthly, yearly). Copies in a series now also move the end date and the setup/teardown days',
+        'Existing events: the edit form has "Repeat this event" to create copies on other dates, and for series "Delete the whole series" (from today onward, past events stay)',
+        'All the event "Create" and "Save changes" buttons show a loader, then a green check; if something goes wrong they turn red with an X. If a series stops halfway, retrying does not create duplicates',
+        'Load lists: an item already in the list stays green as "Already in list" with an editable number. Changing the number turns the check back into a "+" to add more, which are added to the existing row (3 + 2 = 5)',
+        'Warehouse scanner: holding "Load" to mark an item missing now asks "Mark as missing?" first',
+        'Inventory: when choosing the category (and in the filter) you can type to search ("corr" jumps to Corrente) and press Enter. Keyboard search works in all dropdown lists. New animations on "New item" and "New kit"',
+        'Fixed: pressing Esc with unsaved changes no longer makes the "Save changes?" question close by itself',
+      ],
+    },
+  },
+  {
     version: '2026-12-15',
     it: {
       title: 'Novità di oggi',

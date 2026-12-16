@@ -105,7 +105,7 @@ export default function WorkerHome() {
   const effectiveEndDate = e => e.dateEnd && e.dateEnd >= e.date ? e.dateEnd : e.date
 
   const daScaricare = events.filter(e => {
-    if (e.seriesId) return false  // gli eventi ricorrenti sono gestiti nella sezione "Ricorrenti"
+    if (e.seriesId && e.type !== 'installation') return false  // gli eventi ricorrenti sono gestiti nella sezione "Ricorrenti"
     if (e.type === 'installation') {
       // Un rent/install resta caricato/non rientrato DI PROPOSITO finché è
       // ancora attivo, anche a lungo — ma una volta SCADUTO (fine contratto
@@ -128,7 +128,7 @@ export default function WorkerHome() {
   // Ricorrenti (solo il prossimo per serie)
   const recurringMap = {}
   events.forEach(ev => {
-    if (ev.seriesId) {
+    if (ev.seriesId && ev.type !== 'installation') {   // le serie di rent/install restano nella loro sezione
       if (!recurringMap[ev.seriesId]) recurringMap[ev.seriesId] = []
       recurringMap[ev.seriesId].push(ev)
     }
@@ -194,9 +194,15 @@ export default function WorkerHome() {
   // Promosso in cima se comincia oggi — stessa idea di Events.jsx lato
   // admin: un rent può avere data di inizio molto lontana e restare comunque
   // attivo, quindi il semplice ordine per data non basta a farlo notare.
+  // Di una serie di rent/install si mostra solo la prossima occorrenza (più quelle già iniziate), come in Events.jsx
+  const nextOfInstallSeries = {}
+  events.filter(e => e.type === 'installation' && e.seriesId && !e.archived && !(e.dateEnd && e.dateEnd < today))
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .forEach(e => { if (!nextOfInstallSeries[e.seriesId]) nextOfInstallSeries[e.seriesId] = e.id })
   const installations = events
     // Uno scaduto è già in "Da scaricare" sopra — non va ripetuto anche qui.
-    .filter(e => e.type === 'installation' && !e.archived && !(e.dateEnd && e.dateEnd < today) && !todayIds.has(e.id))
+    .filter(e => e.type === 'installation' && !e.archived && !(e.dateEnd && e.dateEnd < today) && !todayIds.has(e.id)
+      && (!e.seriesId || e.date <= today || nextOfInstallSeries[e.seriesId] === e.id))
     .sort((a, b) => (a.date === today) === (b.date === today) ? 0 : a.date === today ? -1 : 1)
   const singleEvents = events.filter(e => !e.seriesId && e.type !== 'installation')
   const upcomingSingle = singleEvents.filter(e => effectiveEndDate(e) >= today && !isWrappedToday(e) && !todayIds.has(e.id))

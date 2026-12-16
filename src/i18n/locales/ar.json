@@ -740,7 +740,9 @@
     "kitInstanceMissingTotal_many": "{{count}} قطع بحاجة إلى إصلاح",
     "dmxChannelsLabel": "قنوات DMX",
     "dmxChannelsPlaceholder": "مثال: 16",
-    "dmxChannelsValue": "{{value}} قناة"
+    "dmxChannelsValue": "{{value}} قناة",
+    "categorySearchPlaceholder": "ابحث عن فئة…",
+    "categoryNoResults": "لم يتم العثور على فئة"
   },
   "eventDetail": {
     "loading": "جارٍ التحميل...",
@@ -977,7 +979,9 @@
     "templateItemCount_many": "{{count}} أصناف",
     "moveToList": "نقل إلى قائمة",
     "alreadySelectedBadge": "محدد بالفعل · {{qty}}",
-    "alreadyInListBadge": "موجود في القائمة · {{qty}}"
+    "alreadyInListBadge": "موجود في القائمة · {{qty}}",
+    "addMoreBadge": "إضافة {{count}} أخرى · الإجمالي {{total}}",
+    "addMoreAria": "إضافة إلى التحديد"
   },
   "eventSummary": {
     "timeLabel": "الوقت",
@@ -1500,7 +1504,17 @@
     "statusInList_zero": "{{count}} في القائمة",
     "statusInList_two": "{{count}} في القائمة",
     "statusInList_few": "{{count}} في القائمة",
-    "statusInList_many": "{{count}} في القائمة"
+    "statusInList_many": "{{count}} في القائمة",
+    "repeatExistingLabel": "كرّر هذا الحدث",
+    "repeatExistingHint": "ينشئ نسخًا من هذا الحدث في تواريخ أخرى بنفس المعلومات ونفس قائمة التحميل. تبدأ من الصفر: لا شيء جاهز أو محمّل أو مُرجَع ولا موظفين معيّنين.",
+    "repeatExistingCount": "النسخ التي سيتم إنشاؤها: {{count}}",
+    "repeatExistingCreate": "إنشاء النسخ ({{count}})",
+    "repeatExistingDone": "النسخ التي تم إنشاؤها: {{count}}",
+    "repeatExistingError": "حدث خطأ: تم إنشاء {{done}} من {{total}} نسخة. حاول مرة أخرى.",
+    "deleteSeriesButton": "حذف السلسلة بالكامل",
+    "deleteSeriesError": "تعذّر حذف السلسلة. حاول مرة أخرى.",
+    "confirmDeleteWholeSeriesTitle": "حذف السلسلة بالكامل؟",
+    "confirmDeleteWholeSeriesMessage": "الأحداث المراد حذفها: {{count}} (هذا الحدث والأحداث من اليوم فصاعدًا). تبقى 15 يومًا ضمن المحذوفات في الأرشيف. الأحداث السابقة في السلسلة لا تتأثر."
   },
   "workerScanner": {
     "inOtherList": "في القائمة: {{name}}",
@@ -1654,7 +1668,10 @@
     "bulkSkipped_zero": "لا يمكن تطبيق هذا الإجراء على {{count}} أصناف محددة وتم تخطيها.",
     "bulkSkipped_two": "لا يمكن تطبيق هذا الإجراء على {{count}} أصناف محددة وتم تخطيها.",
     "bulkSkipped_few": "لا يمكن تطبيق هذا الإجراء على {{count}} أصناف محددة وتم تخطيها.",
-    "bulkSkipped_many": "لا يمكن تطبيق هذا الإجراء على {{count}} أصناف محددة وتم تخطيها."
+    "bulkSkipped_many": "لا يمكن تطبيق هذا الإجراء على {{count}} أصناف محددة وتم تخطيها.",
+    "confirmMissingTitle": "وضع علامة كمفقود؟",
+    "confirmMissingMessage": "سيتم وضع علامة «{{name}}» كمفقود. يمكنك استعادته من الصف.",
+    "confirmMissingLabel": "وضع علامة مفقود"
   },
   "workerInventory": {
     "scan": "📷 مسح",

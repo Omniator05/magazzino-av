@@ -14,6 +14,19 @@ function addYears(dateStr, years) {
   return d.toISOString().split('T')[0]
 }
 
+const daysBetween = (from, to) => Math.round((new Date(to + 'T12:00:00') - new Date(from + 'T12:00:00')) / 86400000)
+
+// Le date di una copia dell'evento `ev` che parte il `newDate`: fine, montaggio/smontaggio e orari dei singoli
+// giorni scorrono dello stesso numero di giorni. Senza, un noleggio di più giorni ripetuto ogni settimana avrebbe
+// la fine della prima occorrenza (quindi diventerebbe di un giorno solo) e il montaggio sempre nello stesso giorno.
+export function shiftedDates(ev, newDate) {
+  const n = daysBetween(ev.date, newDate)
+  const shiftKeys = obj => Object.fromEntries(Object.entries(obj || {}).filter(([, v]) => v).map(([k, v]) => [k, addDays(v, n)]))
+  const out = { date: newDate, dateEnd: ev.dateEnd ? addDays(ev.dateEnd, n) : null, phases: shiftKeys(ev.phases) }
+  if (ev.dayTimes && Object.keys(ev.dayTimes).length) out.dayTimes = Object.fromEntries(Object.entries(ev.dayTimes).map(([d, v]) => [addDays(d, n), v]))
+  return out
+}
+
 export function generateDates(startDate, recurrence, endDate) {
   if (recurrence === 'never' || !endDate || endDate <= startDate) return []
   const dates = []

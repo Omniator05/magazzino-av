@@ -1064,12 +1064,11 @@ export default function EventDetail({ embeddedId = null, onClose = null, onOpenF
       const catalogItem = allItems.find(x => x.id === c.id)
       if (!catalogItem) continue
       const maxAvail = (catalogItem.totalQty || 0) - (catalogItem.brokenQty || 0)
-      // Oltre ad altri eventi, conta anche lo stesso oggetto già in ALTRE
-      // liste di questo evento (itemCommittedElsewhere salta l'evento
-      // corrente): due liste con lo stesso oggetto non devono poter
-      // superare la giacenza senza avviso.
+      // Oltre ad altri eventi, conta anche lo stesso oggetto già in questo evento — in ALTRE liste e nella lista di
+      // destinazione stessa, dove la quantità aggiunta si somma a quella che c'è (itemCommittedElsewhere salta
+      // l'evento corrente): non si deve poter superare la giacenza senza avviso.
       const inOtherLists = eventItems
-        .filter(e => !e.isExtra && !e.mancante && rowListId(e) !== targetListId && (e.itemRef || e.id) === c.id)
+        .filter(e => !e.isExtra && !e.mancante && (e.itemRef || e.id) === c.id)
         .reduce((s, e) => s + (e.qty || 1), 0)
       const committedEvents = [
         ...(inOtherLists > 0 ? [{ id: event.id, name: event.name, qty: inOtherLists }] : []),
@@ -1139,31 +1138,31 @@ export default function EventDetail({ embeddedId = null, onClose = null, onOpenF
     // che una transazione può rieseguire più volte in caso di conflitto) — così
     // l'id usato per la cronologia è garantito lo stesso scritto su Firestore.
     const listStamp = targetListId === MAIN_LIST_ID ? {} : { listId: targetListId }
-    const rowsToAdd = cartSnapshot.map(c => {
+    // Oggetto già nella lista di destinazione: la quantità scelta si SOMMA a quella della riga esistente (3 + 2 = 5),
+    // con le stesse regole della modifica quantità — vedi saveItemEdit: una riga già caricata va scaricata (con
+    // conferma), una "pronta" torna da preparare. Lo stesso oggetto in un'altra lista è invece una riga a sé.
+    const merges = cartSnapshot
+      .filter(c => !c.isExtra)
+      .map(c => ({ c, row: targetListItems.find(e => !e.isExtra && (e.id === c.id || e.itemRef === c.id)) }))
+      .filter(m => m.row)
+    const mergeIds = new Set(merges.map(m => m.c.id))
+    const toUnload = merges.filter(({ row }) => row.loaded && !row.returned)
+    if (toUnload.length > 0) {
+      const ok = await confirm({
+        title: t('eventDetail.qtyChangeUnloadTitle'),
+        message: toUnload.map(({ c, row }) => t('eventDetail.qtyChangeUnloadMessage', { name: row.name, from: row.qty || 1, to: (row.qty || 1) + c.qty })).join('\n\n'),
+        confirmLabel: t('eventDetail.qtyChangeUnloadLabel'),
+      })
+      if (!ok) return false
+    }
+    const newRowFor = c => {
       if (c.isExtra) {
         return { id: c.id, name: c.name, qty: c.qty || 1, notes: c.notes || '', category: 'Extra', isExtra: true, loaded: false, returned: false, ...listStamp }
       }
-      // Solo nella lista di destinazione: lo stesso oggetto in un'altra lista
-      // è una riga normale, non un duplicato "mancante".
-      const alreadyExists = targetListItems.some(e => !e.isExtra && (e.id === c.id || e.itemRef === c.id))
       // Kit: niente baule fisico assegnato in automatico — solo la quantità,
       // come per un oggetto normale. L'admin assegna un baule specifico a
       // mano dalla modifica riga solo se/quando serve davvero tracciarlo.
       const instanceNumbers = null
-      if (alreadyExists) {
-        // Riga separata con id unico, itemRef punta all'articolo Firebase originale
-        return {
-          id: `${c.id}_extra_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          itemRef: c.id,
-          name: c.name, category: c.category, location: c.location||'',
-          isKit: c.isKit||false, kitSize: c.kitSize||null,
-          isBundle: c.isBundle||false, components: c.components||null,
-          ...(c.isBundle ? { instanceNumbers } : {}),
-          qty: c.qty, loaded: false, returned: false,
-          mancante: true,
-          ...listStamp,
-        }
-      }
       return {
         id: listRowId(c.id, targetListId), name: c.name, category: c.category, location: c.location||'',
         ...(targetListId === MAIN_LIST_ID ? {} : { itemRef: c.id }),
@@ -1174,14 +1173,15 @@ export default function EventDetail({ embeddedId = null, onClose = null, onOpenF
         mancante: false,
         ...listStamp,
       }
-    })
+    }
+    const rowsToAdd = cartSnapshot.filter(c => !mergeIds.has(c.id)).map(newRowFor)
     // Piano gratuito: si aggiunge solo fino a riempire lo spazio rimasto
     // nella lista (20 righe), il resto del carrello viene scartato con un
     // avviso invece di sforare il limite in silenzio.
     const headroom = isProPlan(team) ? Infinity : Math.max(0, FREE_LIMITS.itemsPerList - eventItems.length)
     const rowsCapped = rowsToAdd.slice(0, headroom)
     const rowsSkipped = rowsToAdd.length - rowsCapped.length
-    if (rowsCapped.length === 0 && rowsSkipped > 0) {
+    if (rowsCapped.length === 0 && rowsSkipped > 0 && merges.length === 0) {
       await promptLimitReached({ confirm, navigate, isAdmin: isOwner, t, message: t('planLimits.itemsPerListMsg', { limit: FREE_LIMITS.itemsPerList }) })
       return false
     }
@@ -1189,23 +1189,55 @@ export default function EventDetail({ embeddedId = null, onClose = null, onOpenF
     // toast d'errore (saveError), ma l'eccezione deve comunque risalire fino
     // a SaveButton perché faccia scuotere il modal — un doppio segnale
     // (toast + jiggle) invece di un fallimento silenzioso sul bottone.
-    await updateEventItems(current => [...current, ...rowsCapped])
+    let unloadedRows = []
+    await updateEventItems(current => {
+      unloadedRows = [] // la transazione può rieseguire il transform
+      const present = new Set(current.map(i => i.id))
+      const merged = current.map(i => {
+        const m = merges.find(x => x.row.id === i.id)
+        if (!m) return i
+        const qty = (i.qty || 1) + m.c.qty
+        let updated = { ...i, qty }
+        if ((i.instanceNumbers || []).length > 0) {
+          const catalogItem = allItems.find(x => x.id === (i.itemRef || i.id))
+          updated.instanceNumbers = reconcileInstanceNumbers(ensureInstanceList(catalogItem?.instances, catalogItem?.totalQty ?? qty), i.instanceNumbers, qty)
+        }
+        if (!i.isExtra && !i.returned) {
+          if (i.loaded) {
+            unloadedRows.push(i)
+            updated = { ...updated, loaded: false, scannedInstances: { ...(updated.scannedInstances || {}), load: [] }, scannedCount: { ...(updated.scannedCount || {}), load: 0 } }
+          }
+          if (i.pronto) {
+            updated = { ...updated, pronto: false, scannedInstances: { ...(updated.scannedInstances || {}), pronto: [] }, scannedCount: { ...(updated.scannedCount || {}), pronto: 0 } }
+          }
+        }
+        return updated
+      })
+      // la riga da cui si somma è sparita nel frattempo (altro utente): meglio una riga nuova che perdere l'aggiunta
+      const orphans = merges.filter(m => !present.has(m.row.id)).map(m => newRowFor(m.c))
+      return [...merged, ...orphans, ...rowsCapped]
+    })
+    // La giacenza torna com'era prima del carico (vecchia quantità); il prossimo carico scalerà quella nuova.
+    for (const r of unloadedRows) {
+      await syncKitAwareInventory({ catalogItemId: r.itemRef || r.id, isBundle: r.isBundle, category: r.category, qty: r.qty, sign: 1 })
+      logItemActivity({ teamId, eventId, eventName: event?.name, itemId: r.id, itemName: r.name, catalogItemId: r.itemRef || r.id, listId: rowListId(r), action: 'unloaded', profile, userId: user?.uid })
+    }
     // Incollato: gli oggetti sono nella lista, gli appunti non servono più (subito, prima di registrare
     // la cronologia: se quella fallisse, i pulsanti "Incolla" non devono restare lì).
     if (pastedRef.current) {
       pastedRef.current = false
-      const ids = rowsCapped.map(r => r.id)
+      const ids = [...merges.map(m => m.row.id), ...rowsCapped.map(r => r.id)]
       setFlashIds(new Set(ids))
       setTimeout(() => setFlashIds(new Set()), 4500)
       // porta in vista la prima riga arrivata (le righe si montano subito dopo la scrittura)
       setTimeout(() => document.querySelector(`[data-row-id="${ids[0]}"]`)?.scrollIntoView({ block:'center', behavior:'smooth' }), 400)
     }
-    await Promise.all(rowsCapped.map(row => logItemActivity({
+    await Promise.all([...merges.map(m => m.row), ...rowsCapped].map(row => logItemActivity({
       teamId, eventId, eventName: event?.name, itemId: row.id, itemName: row.name,
       catalogItemId: row.isExtra ? null : (row.itemRef || row.id),
       listId: rowListId(row), action: 'added', profile, userId: user?.uid,
     })))
-    if (rowsCapped.length > 0) notifyListChanged()
+    if (rowsCapped.length > 0 || merges.length > 0) notifyListChanged()
     setCart([])
     setSearch('')
     if (rowsSkipped > 0) {
@@ -2530,7 +2562,7 @@ export default function EventDetail({ embeddedId = null, onClose = null, onOpenF
                   {cart.map(c => (
                     <div key={c.id} style={{ flexShrink:0, display:'flex', alignItems:'center', gap:6, background:'var(--card2)', borderRadius:20, padding:'5px 8px 5px 12px', fontSize:13, whiteSpace:'nowrap' }}>
                       <span style={{ fontWeight:600 }}>{c.name}</span>
-                      <span style={{ color:'var(--text2)', fontSize:12 }}>×{c.qty}</span>
+                      <span style={{ color:'var(--text2)', fontSize:12 }}>{!c.isExtra && targetListItems.some(e => !e.isExtra && (e.id === c.id || e.itemRef === c.id)) ? `+${c.qty}` : `×${c.qty}`}</span>
                       <button onClick={() => removeFromCart(c.id)} aria-label={t('eventDetail.removeFromCartAria', { name: c.name })} style={{ background:'rgba(255,82,82,0.2)', color:'var(--red)', borderRadius:'50%', width:18, height:18, fontSize:11, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}>✕</button>
                     </div>
                   ))}
@@ -2583,6 +2615,7 @@ export default function EventDetail({ embeddedId = null, onClose = null, onOpenF
                     inCart={cart.some(c => c.id === item.id)}
                     cartQty={cart.find(c => c.id === item.id)?.qty}
                     inListQty={inListQty.get(item.id)}
+                    onRemove={removeFromCart}
                   />
                 ))
               }
@@ -2997,11 +3030,19 @@ function QtyInput({ value, max, onChange, wrapStyle, ...rest }) {
   )
 }
 
-// inCart = scelto adesso (la quantità si può ancora cambiare); inListQty = già nella lista di destinazione
-// (non si riaggiunge). In entrambi i casi la riga è colorata e lo dice a parole.
-function AddItemRow({ item, onAdd, icon, inCart, cartQty, inListQty = 0 }) {
+// inCart = scelto adesso (la quantità si può ancora cambiare); inListQty = già nella lista di destinazione.
+// In entrambi i casi la riga è colorata e lo dice a parole.
+//
+// Oggetto GIÀ IN LISTA: il numero mostra il totale (3), il bottoncino è una spunta verde = "è a posto così".
+// Cambiando il numero (non sotto quello già in lista) la spunta torna un "+": toccandolo si aggiungono solo i pezzi
+// in più al carrello (+2) e, alla conferma, si sommano alla riga esistente (3 → 5). Sotto il numero già in lista non
+// si scende: per togliere pezzi c'è la modifica della riga.
+function AddItemRow({ item, onAdd, onRemove, icon, inCart, cartQty, inListQty = 0 }) {
   const { t } = useTranslation()
-  const [qty, setQty] = useState(cartQty || 1)
+  const inList = inListQty > 0
+  // quanti pezzi in più sono già nel carrello per questa riga già in lista
+  const addedExtra = inList && inCart ? (cartQty || 0) : 0
+  const [qty, setQty] = useState(inList ? inListQty + addedExtra : (cartQty || 1))
   // Tetto = quantità TOTALE in magazzino, non quella disponibile ora: la
   // disponibilità in tempo reale può essere già ridotta da un altro evento
   // in corso, ma questo non deve impedire di pianificarne uno futuro — a
@@ -3010,11 +3051,25 @@ function AddItemRow({ item, onAdd, icon, inCart, cartQty, inListQty = 0 }) {
   const max = item.totalQty ?? item.availableQty ?? 1
 
   // Sincronizza qty se l'utente cambia nel carrello
-  useEffect(() => { if (cartQty) setQty(cartQty) }, [cartQty])
+  useEffect(() => {
+    if (inList) setQty(inListQty + addedExtra)
+    else if (cartQty) setQty(cartQty)
+  }, [cartQty, inList, inListQty, addedExtra])
 
   const handleAdd = () => {
-    onAdd(item, qty)
+    if (!inList) { onAdd(item, qty); return }
+    const extra = qty - inListQty
+    if (extra > 0) onAdd(item, extra)
+    else if (inCart) onRemove?.(item.id)
   }
+  // Già in lista: la spunta resta finché il numero coincide con quanto è già deciso; appena cambia diventa "+"
+  const dirty = inList && qty !== inListQty + addedExtra
+  const setRowQty = q => {
+    const next = inList ? Math.max(inListQty, q) : q
+    setQty(next)
+    if (inCart && !inList) onAdd(item, next)
+  }
+  const pendingExtra = inList ? qty - inListQty : 0
 
   return (
     <div className="item-row" style={{ padding:'12px 16px', background: inCart || inListQty > 0 ? 'rgba(26,158,92,0.13)' : 'transparent', borderLeft: inCart || inListQty > 0 ? '3px solid var(--green)' : '3px solid transparent' }}>
@@ -3024,7 +3079,12 @@ function AddItemRow({ item, onAdd, icon, inCart, cartQty, inListQty = 0 }) {
           <p style={{ fontWeight:700, fontSize:14 }}>{item.name}</p>
           {(inCart || inListQty > 0) && (
             <span style={{ background:'var(--green)', color:'#fff', borderRadius:6, padding:'2px 7px', fontSize:10.5, fontWeight:800, whiteSpace:'nowrap' }}>
-              {inCart ? t('eventDetail.alreadySelectedBadge', { qty: cartQty }) : t('eventDetail.alreadyInListBadge', { qty: inListQty })}
+              {inList ? t('eventDetail.alreadyInListBadge', { qty: inListQty }) : t('eventDetail.alreadySelectedBadge', { qty: cartQty })}
+            </span>
+          )}
+          {inList && pendingExtra > 0 && (
+            <span style={{ background: dirty ? 'rgba(230,57,70,0.12)' : 'rgba(26,158,92,0.18)', color: dirty ? 'var(--accent)' : 'var(--green)', borderRadius:6, padding:'2px 7px', fontSize:10.5, fontWeight:800, maxWidth:'100%' }}>
+              {t('eventDetail.addMoreBadge', { count: pendingExtra, total: qty })}
             </span>
           )}
           {/* Un solo badge, come nell'elenco Magazzino (Inventory.jsx): isBundle
@@ -3052,25 +3112,34 @@ function AddItemRow({ item, onAdd, icon, inCart, cartQty, inListQty = 0 }) {
           </div>
         )}
       </div>
-      {inListQty > 0 && !inCart ? null : <div style={{ display:'flex', alignItems:'center', gap:8, flexShrink:0 }}>
+      <div style={{ display:'flex', alignItems:'center', gap:8, flexShrink:0 }}>
         <div className="qty-ctrl">
-          <button onClick={() => { const q = Math.max(1, qty-1); setQty(q); if (inCart) onAdd(item, q) }}>−</button>
-          <QtyInput value={qty} max={max} aria-label={t('eventDetail.qtyInputAria')}
-            onChange={q => { setQty(q); if (inCart) onAdd(item, q) }} />
-          <button onClick={() => { const q = Math.min(Math.max(1, max), qty+1); setQty(q); if (inCart) onAdd(item, q) }}>+</button>
+          <button onClick={() => setRowQty(Math.max(inList ? inListQty : 1, qty-1))}>−</button>
+          <QtyInput value={qty} max={Math.max(max, inListQty)} aria-label={t('eventDetail.qtyInputAria')}
+            onChange={setRowQty} />
+          <button onClick={() => setRowQty(Math.min(Math.max(1, max, inListQty), qty+1))}>+</button>
         </div>
-        <button
-          onClick={handleAdd}
-          style={{
-            width:34, height:34, borderRadius:'50%', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0,
-            background: inCart ? 'var(--green)' : 'var(--accent)',
-            color: 'white',
-            transition: 'all 0.15s'
-          }}
-        >
-          {inCart ? <Check size={16} /> : <Plus size={18} />}
-        </button>
-      </div>}
+        {(() => {
+          // Già in lista e a posto → spunta; cambiato → "+". Oggetto nuovo: come sempre (spunta se nel carrello).
+          const showCheck = inList ? !dirty : inCart
+          return (
+            <button
+              onClick={handleAdd}
+              disabled={inList && !dirty}
+              aria-label={showCheck ? t('eventDetail.alreadyInListBadge', { qty: inListQty || cartQty }) : t('eventDetail.addMoreAria')}
+              style={{
+                width:34, height:34, borderRadius:'50%', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0,
+                background: showCheck ? 'var(--green)' : 'var(--accent)',
+                color: 'white',
+                transition: 'all 0.15s',
+                ...(inList && !dirty ? { opacity:1, cursor:'default' } : {}),
+              }}
+            >
+              {showCheck ? <Check size={16} /> : <Plus size={18} />}
+            </button>
+          )
+        })()}
+      </div>
     </div>
   )
 }

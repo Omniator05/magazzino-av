@@ -18,8 +18,14 @@ import { Check } from './Icon'
 // permessi...): il bottone torna cliccabile E, se passato, `onError` scuote
 // il modal (jiggle) — a differenza dei rami sopra, qui l'utente non ha
 // nessun altro indizio che qualcosa non sia andato a buon fine.
-export default function SaveButton({ onSave, onDone, onError, disabled, className = 'btn btn-primary btn-full', style, children }) {
-  const [state, setState] = useState('idle') // idle | saving | success
+//
+// Due opzioni (spente di default, per i bottoni dei modal che si chiudono da soli):
+// - `errorFeedback`: con un errore lanciato il bottone diventa ROSSO con una X per un paio di secondi, poi torna
+//   cliccabile (invece di tornare subito normale).
+// - `autoReset`: per i bottoni che NON chiudono nulla a fine azione: la spunta (o la X) dura un attimo e il bottone
+//   torna com'era, invece di restare sulla spunta.
+export default function SaveButton({ onSave, onDone, onError, disabled, className = 'btn btn-primary btn-full', style, children, errorFeedback = false, autoReset = false }) {
+  const [state, setState] = useState('idle') // idle | saving | success | error
 
   const handleClick = async () => {
     if (state !== 'idle' || disabled) return
@@ -28,10 +34,11 @@ export default function SaveButton({ onSave, onDone, onError, disabled, classNam
       const ok = await onSave()
       if (ok !== true) { setState('idle'); return }
       setState('success')
-      setTimeout(() => onDone?.(), 550)
+      setTimeout(() => { onDone?.(); if (autoReset) setState('idle') }, autoReset ? 1400 : 550)
     } catch (e) {
-      setState('idle')
       onError?.()
+      if (errorFeedback) { setState('error'); setTimeout(() => setState('idle'), 2400) }
+      else setState('idle')
     }
   }
 
@@ -43,18 +50,26 @@ export default function SaveButton({ onSave, onDone, onError, disabled, classNam
       style={{
         display:'flex', alignItems:'center', justifyContent:'center', gap:7,
         transition:'background-color 0.2s ease',
-        ...(state === 'success' ? { backgroundColor:'var(--green)', borderColor:'var(--green)' } : {}),
+        ...(state === 'success' ? { backgroundColor:'var(--green)', borderColor:'var(--green)', ...(errorFeedback || autoReset ? { color:'#fff' } : {}) } : {}),
+        ...(state === 'error' ? { backgroundColor:'var(--red)', borderColor:'var(--red)', color:'#fff' } : {}),
+        // Il disabilitato dell'app è sbiadito: spunta e X di questi bottoni devono restare ben visibili
+        ...(state !== 'idle' && (errorFeedback || autoReset) ? { opacity:1 } : {}),
         ...style,
       }}
     >
       {state === 'saving' ? (
         <>
-          <span style={{ width:15, height:15, border:'2px solid rgba(255,255,255,0.4)', borderTop:'2px solid var(--c-surface)', borderRadius:'50%', animation:'saveBtnSpin 0.7s linear infinite', flexShrink:0 }} />
+          <span style={{ width:15, height:15, ...(errorFeedback || autoReset ? { border:'2px solid color-mix(in srgb, currentColor 28%, transparent)', borderTopColor:'currentColor' } : { border:'2px solid rgba(255,255,255,0.4)', borderTop:'2px solid var(--c-surface)' }), borderRadius:'50%', animation:'saveBtnSpin 0.7s linear infinite', flexShrink:0 }} />
           <style>{`@keyframes saveBtnSpin { to { transform: rotate(360deg); } }`}</style>
         </>
       ) : state === 'success' ? (
         <span style={{ display:'flex', animation:'saveBtnPop 0.28s cubic-bezier(0.16,1,0.3,1) both' }}>
           <Check size={17} />
+          <style>{`@keyframes saveBtnPop { from{opacity:0; transform:scale(0.6)} to{opacity:1; transform:scale(1)} }`}</style>
+        </span>
+      ) : state === 'error' ? (
+        <span role="alert" style={{ display:'flex', animation:'saveBtnPop 0.28s cubic-bezier(0.16,1,0.3,1) both' }}>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-label="Errore"><path d="M18 6 6 18M6 6l12 12"/></svg>
           <style>{`@keyframes saveBtnPop { from{opacity:0; transform:scale(0.6)} to{opacity:1; transform:scale(1)} }`}</style>
         </span>
       ) : children}

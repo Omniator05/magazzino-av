@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { listProgress } from '../utils/listProgress'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
@@ -10,7 +10,7 @@ import { assigneesOnDay } from '../utils/workerAssignment'
 import { isRentLastDay } from '../utils/assignmentTimes'
 import { pushEventToGoogle } from '../utils/googleCalendar'
 import { notifyTeamPush } from '../utils/pushNotifications'
-import { generateDates } from '../utils/recurrence'
+import { generateDates, shiftedDates } from '../utils/recurrence'
 import { rememberEventManager } from '../utils/eventManagers'
 import { Phone, Mail, Check, ChevronRight } from './Icon'
 import TimeField from './TimeField'
@@ -23,6 +23,7 @@ import ArchiveEventDetail from './ArchiveEventDetail'
 import SegmentedControl from './SegmentedControl'
 import AbsenceTypeBadge, { absenceTypeOptions } from './AbsenceTypeBadge'
 import DeleteButton from './DeleteButton'
+import SaveButton from './SaveButton'
 
 
 const blankQuickForm = (initialDate) => ({
@@ -58,11 +59,12 @@ export default function CalendarSidePanel({
   const dayAbsences = selectedDate ? absencesOnDate(selectedDate) : []
 
   const [quickForm, setQuickForm] = useState(() => blankQuickForm(selectedDate))
-  const [savingQuick, setSavingQuick] = useState(false)
+  // Avanzamento della creazione (vedi CreateEventFlow): al riprova dopo un errore non si rifà ciò che esiste già
+  const quickProgress = useRef(null)
   // Si ripopola solo quando SI APRE (creating passa a true), non a ogni
   // cambio di selectedDate — altrimenti riscrivere la data mentre il form è
   // aperto verrebbe ignorato appena si cambia giorno sulla griglia sotto.
-  useEffect(() => { if (creating) { setQuickForm(blankQuickForm(selectedDate)) } }, [creating]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (creating) { quickProgress.current = null; setQuickForm(blankQuickForm(selectedDate)) } }, [creating]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const today = new Date().toISOString().split('T')[0]
   const quickFutureDates = quickForm.recurrence === 'custom'
@@ -70,34 +72,40 @@ export default function CalendarSidePanel({
     : (quickForm.recurrence !== 'never' && quickForm.date && quickForm.endDate
       ? generateDates(quickForm.date, quickForm.recurrence, quickForm.endDate) : [])
 
+  // Ritorna true se ha creato tutto; lancia in caso di errore (SaveButton lo mostra rosso con la X)
   const saveQuickEvent = async () => {
-    if (!quickForm.name.trim() || !quickForm.date) return
-    setSavingQuick(true)
-    try {
-      const seriesId = quickForm.recurrence !== 'never' && quickFutureDates.length > 0
-        ? `${Date.now()}-${Math.random().toString(36).slice(2)}` : null
-      const base = {
-        name: quickForm.name.trim(), location: quickForm.location.trim(), notes: quickForm.notes.trim(),
-        dateEnd: quickForm.dateEnd || null,
-        allDay: quickForm.allDay, timeStart: quickForm.allDay ? null : (quickForm.timeStart || null), timeEnd: quickForm.allDay ? null : (quickForm.timeEnd || null),
-        items: [], lists: [], mainListName: '',
-        teamId, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: user.uid,
-        recurrence: quickForm.recurrence, seriesId,
-        type: quickForm.type || 'event',
-        phases: quickForm.phases || {},
-        quoteRef: quickForm.quoteRef.trim(),
-        eventManager: { name: quickForm.managerName.trim(), phone: quickForm.managerPhone.trim(), email: quickForm.managerEmail.trim() },
-      }
+    if (!quickForm.name.trim() || !quickForm.date) return false
+    const p = quickProgress.current || (quickProgress.current = {
+      id: null, done: new Set(),
+      seriesId: quickForm.recurrence !== 'never' && quickFutureDates.length > 0 ? `${Date.now()}-${Math.random().toString(36).slice(2)}` : null,
+    })
+    const seriesId = p.seriesId
+    const base = {
+      name: quickForm.name.trim(), location: quickForm.location.trim(), notes: quickForm.notes.trim(),
+      dateEnd: quickForm.dateEnd || null,
+      allDay: quickForm.allDay, timeStart: quickForm.allDay ? null : (quickForm.timeStart || null), timeEnd: quickForm.allDay ? null : (quickForm.timeEnd || null),
+      items: [], lists: [], mainListName: '',
+      teamId, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: user.uid,
+      recurrence: quickForm.recurrence, seriesId,
+      type: quickForm.type || 'event',
+      phases: quickForm.phases || {},
+      quoteRef: quickForm.quoteRef.trim(),
+      eventManager: { name: quickForm.managerName.trim(), phone: quickForm.managerPhone.trim(), email: quickForm.managerEmail.trim() },
+    }
+    if (!p.id) {
       const ref = await addDoc(collection(db, 'events'), { ...base, date: quickForm.date })
+      p.id = ref.id
       pushEventToGoogle(ref.id)
       if (base.eventManager.name) rememberEventManager(teamId, user.uid, base.eventManager).catch(() => {})
       notifyTeamPush({ title: t('calendar.pushNewEventTitle'), body: base.name, url: `/events/${ref.id}`, audience: { type: 'admins' } })
-      for (const date of quickFutureDates) {
-        const r = await addDoc(collection(db, 'events'), { ...base, date, createdAt: serverTimestamp(), updatedAt: serverTimestamp() })
-        pushEventToGoogle(r.id)
-      }
-      onEventCreated?.(ref.id)
-    } finally { setSavingQuick(false) }
+    }
+    for (const date of quickFutureDates) {
+      if (p.done.has(date)) continue
+      const r = await addDoc(collection(db, 'events'), { ...base, ...shiftedDates({ ...base, date: quickForm.date }, date), createdAt: serverTimestamp(), updatedAt: serverTimestamp() })
+      p.done.add(date)
+      pushEventToGoogle(r.id)
+    }
+    return true
   }
 
   if (creating) {
@@ -112,10 +120,10 @@ export default function CalendarSidePanel({
           <EventFormFields form={quickForm} setForm={setQuickForm} idp="cal-quick" teamId={teamId} showType showRecurrence autoFocusName today={today} futureDates={quickFutureDates} />
         </div>
         <div className="rc-side-footer">
-          <button onClick={saveQuickEvent} className="btn btn-primary btn-full" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7 }}
-            disabled={savingQuick || !quickForm.name.trim() || !quickForm.date}>
-            {savingQuick ? t('common.saving') : quickFutureDates.length > 0 ? t('events.createMultiple', { count: quickFutureDates.length + 1 }) : <><Check size={16} /> {t('calendar.createEvent')}</>}
-          </button>
+          <SaveButton onSave={saveQuickEvent} onDone={() => onEventCreated?.(quickProgress.current?.id)} errorFeedback
+            className="btn btn-primary btn-full" disabled={!quickForm.name.trim() || !quickForm.date}>
+            {quickFutureDates.length > 0 ? t('events.createMultiple', { count: quickFutureDates.length + 1 }) : <><Check size={16} /> {t('calendar.createEvent')}</>}
+          </SaveButton>
         </div>
       </div>
     )
@@ -237,14 +245,14 @@ export default function CalendarSidePanel({
             style={{ width: 28, height: 28, borderRadius: 8, background: 'var(--c-fill)', color: 'var(--c-ink2)', fontSize: 15, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>✕</button>
         </div>
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 28px 20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <EventFormFields form={editForm} setForm={setEditForm} idp="cal-edit" teamId={teamId} today={today} showType={canChangeType(editingEvent)} />
+          <EventFormFields form={editForm} setForm={setEditForm} idp="cal-edit" teamId={teamId} today={today} showType={canChangeType(editingEvent)} repeatSource={editingEvent} onSeriesDeleted={onCancelEdit} />
         </div>
         <div className="rc-side-footer" style={{ display: 'flex', gap: 8 }}>
           <DeleteButton onClick={onDeleteEvent} size={44} ariaLabel={t('events.deleteEventAria')} />
-          <button onClick={onSaveEdit} className="btn btn-primary" style={{ flex: 1 }}
+          <SaveButton onSave={onSaveEdit} onDone={onCancelEdit} errorFeedback className="btn btn-primary" style={{ flex: 1 }}
             disabled={saving || !editForm.name?.trim() || !editForm.date}>
-            {saving ? t('common.saving') : t('calendar.saveChanges')}
-          </button>
+            {t('calendar.saveChanges')}
+          </SaveButton>
         </div>
       </div>
     )

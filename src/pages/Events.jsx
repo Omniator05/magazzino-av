@@ -5,6 +5,7 @@ import { useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { formatDate } from '../utils/formatDate'
 import DeleteButton from '../components/DeleteButton'
+import SaveButton from '../components/SaveButton'
 import EditButton from '../components/EditButton'
 import { Pin, Dot, Check } from '../components/Icon'
 import { EventListSkeleton } from '../components/Skeleton'
@@ -329,7 +330,6 @@ export default function Events() {
   const [search, setSearch]       = useState('')
   const [closingInstallation, setClosingInstallation] = useState(null)
   const [editing, setEditing]     = useState(null)
-  const [saving, setSaving]       = useState(false)
   const [form, setForm]           = useState({ name:'', date:new Date().toISOString().split('T')[0], dateEnd:'', allDay:true, timeStart:'', timeEnd:'', location:'', notes:'', type:'event', phases:{}, quoteRef:'', managerName:'', managerPhone:'', managerEmail:'' })
   // Aperta di default solo se l'evento in modifica ha già un valore qui
   // dentro (vedi openEdit sotto) — altrimenti resta chiusa come in creazione.
@@ -420,8 +420,9 @@ export default function Events() {
 
   // Separa ricorrenti (solo il prossimo per serie) da singoli
   const recurringSeriesMap = {}
+  // Le serie di Rent/Install non entrano qui: restano in "Rent/Install" (una card per occorrenza, ognuna si chiude da sola)
   events.forEach(ev => {
-    if (ev.seriesId) {
+    if (ev.seriesId && ev.type !== 'installation') {
       if (!recurringSeriesMap[ev.seriesId]) recurringSeriesMap[ev.seriesId] = []
       recurringSeriesMap[ev.seriesId].push(ev)
     }
@@ -461,8 +462,15 @@ export default function Events() {
   // sotto, spostata qui sopra apposta perché entrambe la usano.
   const effectiveEndDate = e => e.dateEnd && e.dateEnd >= e.date ? e.dateEnd : e.date
 
+  // Di una serie di rent/install si mostra solo la prossima occorrenza (più quelle già iniziate), come "Ricorrenti"
+  // per gli eventi: una serie settimanale per un anno non deve riempire la sezione di 52 card.
+  const nextOfInstallSeries = {}
+  events.filter(e => e.type === 'installation' && e.seriesId && !e.archived && effectiveEndDate(e) >= today)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .forEach(e => { if (!nextOfInstallSeries[e.seriesId]) nextOfInstallSeries[e.seriesId] = e.id })
   const installations  = events
-    .filter(e => e.type === 'installation' && !e.archived && effectiveEndDate(e) >= today)
+    .filter(e => e.type === 'installation' && !e.archived && effectiveEndDate(e) >= today
+      && (!e.seriesId || e.date <= today || nextOfInstallSeries[e.seriesId] === e.id))
     .sort((a, b) => (a.date === today) === (b.date === today) ? 0 : a.date === today ? -1 : 1)
 
   // Un evento rimane "attivo" se:
@@ -487,7 +495,7 @@ export default function Events() {
   }
 
   const daScaricareSingle = events.filter(e => {
-    if (e.seriesId) return false  // i ricorrenti passati non rientrati sono già in pastUnfinished sopra
+    if (e.seriesId && e.type !== 'installation') return false  // i ricorrenti passati non rientrati sono già in pastUnfinished sopra
     if (e.type === 'installation') {
       // Un rent/install resta caricato/non rientrato DI PROPOSITO finché è
       // ancora attivo — ma una volta SCADUTO (fine contratto prevista
@@ -551,29 +559,31 @@ export default function Events() {
 
   // Solo modifica: la creazione (vuota, da template, ricorrente) passa tutta
   // da CreateEventFlow, montato più sotto — vedi src/components/CreateEventFlow.jsx.
+  // Scrive le modifiche senza chiudere il form; true = salvato, lancia in caso di errore (SaveButton: loader →
+  // spunta, poi chiude con finishEdit; o rosso con la X).
   const saveEvent = async () => {
-    if (!form.name.trim() || !form.date) return
-    setSaving(true)
-    try {
-      const updated = {
-        name: form.name.trim(), date: form.date,
-        dateEnd: form.dateEnd || null,
-        allDay: form.allDay, timeStart: form.allDay ? null : (form.timeStart || null), timeEnd: form.allDay ? null : (form.timeEnd || null),
-        location: form.location.trim(), notes: form.notes.trim(),
-        type: form.type || 'event',
-        phases: form.phases || {},
-        quoteRef: form.quoteRef.trim(),
-        eventManager: { name: form.managerName.trim(), phone: form.managerPhone.trim(), email: form.managerEmail.trim() },
-        updatedAt: serverTimestamp(),
-      }
-      await updateDoc(doc(db, 'events', editing.id), updated)
-      pushEventToGoogle(editing.id)
-      if (updated.eventManager.name) rememberEventManager(teamId, user.uid, updated.eventManager).catch(() => {})
-      notifyEventTimeChangedIfNeeded(editing.id, editing, updated)
-      setShowModal(false)
-      setEditing(null)
-      setForm({ name:'', date:new Date().toISOString().split('T')[0], dateEnd:'', allDay:true, timeStart:'', timeEnd:'', location:'', notes:'', type:'event', phases:{}, quoteRef:'', managerName:'', managerPhone:'', managerEmail:'' })
-    } finally { setSaving(false) }
+    if (!form.name.trim() || !form.date) return false
+    const updated = {
+      name: form.name.trim(), date: form.date,
+      dateEnd: form.dateEnd || null,
+      allDay: form.allDay, timeStart: form.allDay ? null : (form.timeStart || null), timeEnd: form.allDay ? null : (form.timeEnd || null),
+      location: form.location.trim(), notes: form.notes.trim(),
+      type: form.type || 'event',
+      phases: form.phases || {},
+      quoteRef: form.quoteRef.trim(),
+      eventManager: { name: form.managerName.trim(), phone: form.managerPhone.trim(), email: form.managerEmail.trim() },
+      updatedAt: serverTimestamp(),
+    }
+    await updateDoc(doc(db, 'events', editing.id), updated)
+    pushEventToGoogle(editing.id)
+    if (updated.eventManager.name) rememberEventManager(teamId, user.uid, updated.eventManager).catch(() => {})
+    notifyEventTimeChangedIfNeeded(editing.id, editing, updated)
+    return true
+  }
+  const finishEdit = () => {
+    setShowModal(false)
+    setEditing(null)
+    setForm({ name:'', date:new Date().toISOString().split('T')[0], dateEnd:'', allDay:true, timeStart:'', timeEnd:'', location:'', notes:'', type:'event', phases:{}, quoteRef:'', managerName:'', managerPhone:'', managerEmail:'' })
   }
 
   const deleteEvent = async (e, event) => {
@@ -774,14 +784,15 @@ export default function Events() {
                 (evento/rent-install) si può cambiare solo se non è un'occorrenza
                 ricorrente. */}
             <div className="rc-ev-form" style={{ display:'flex', flexDirection:'column', gap:16 }}>
-              <EventFormFields form={form} setForm={setForm} idp="ev" teamId={teamId} today={today} showType={!editing?.seriesId} useRange />
+              <EventFormFields form={form} setForm={setForm} idp="ev" teamId={teamId} today={today} showType={!editing?.seriesId} useRange repeatSource={editing} onSeriesDeleted={() => { setShowModal(false); setEditing(null) }} />
             </div>
             </div>
             <div className="rc-drawer-foot rc-dc">
-            <button onClick={saveEvent} className="btn btn-primary btn-full" style={{ marginTop:20 }}
-              disabled={saving || !form.name.trim() || !form.date}>
-              {saving ? t('common.saving') : t('calendar.saveChanges')}
-            </button>
+            <SaveButton onSave={saveEvent} onDone={finishEdit} onError={eventDrag.triggerJiggle} errorFeedback
+              className="btn btn-primary btn-full" style={{ marginTop:20 }}
+              disabled={!form.name.trim() || !form.date}>
+              {t('calendar.saveChanges')}
+            </SaveButton>
             </div>
           </div>
         </div>

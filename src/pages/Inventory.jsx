@@ -18,6 +18,7 @@ import JSZip from 'jszip'
 import { useModalScrollLock } from '../hooks/useModalScrollLock'
 import { useModalDrag } from '../hooks/useModalDrag'
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard'
+import CategoryFilterPicker from '../components/CategoryFilterPicker'
 import ItemHistoryPanel from '../components/ItemHistoryPanel'
 import { useCenteredModal } from '../hooks/useCenteredModal'
 import { InventoryListSkeleton } from '../components/Skeleton'
@@ -123,7 +124,6 @@ export default function Inventory() {
   const [filterCategory, setFilterCategory] = useState('')
   const [filterLocation, setFilterLocation] = useState('')
   const [filterKitOnly, setFilterKitOnly] = useState(false)
-  const [categoryPickerOpen, setCategoryPickerOpen] = useState(false)
   const [showModal, setShowModal] = useState(false)
   const [showAddMenu, setShowAddMenu]   = useState(false)
   const [showKitModal, setShowKitModal]         = useState(false)
@@ -211,7 +211,6 @@ export default function Inventory() {
       return () => cancelAnimationFrame(id)
     }
     setFilterMenuEntered(false)
-    setCategoryPickerOpen(false)
     const timeout = setTimeout(() => setFilterMenuMounted(false), 200)
     return () => clearTimeout(timeout)
   }, [showFilterMenu])
@@ -877,61 +876,16 @@ export default function Inventory() {
 
                   <div style={cascade(1)}>
                     <p style={{ fontSize:11, fontWeight:700, color:'var(--text2)', textTransform:'uppercase', letterSpacing:'0.5px', marginBottom:6 }}>{t('inventory.filterCategoryLabel')}</p>
-                    {/* Campo compatto che si espande al tap — stesso principio del
-                        DateField: di default il pannello resta basso (soprattutto
-                        su mobile), la griglia con le 13 categorie si vede solo
-                        quando serve davvero cambiarla. */}
-                    <button
-                      onClick={() => setCategoryPickerOpen(o => !o)}
-                      aria-expanded={categoryPickerOpen}
-                      className="btn-no-anim"
-                      style={{
-                        width:'100%', display:'flex', alignItems:'center', justifyContent:'space-between',
-                        padding:'9px 10px', borderRadius:8, fontSize:13, fontWeight:600, marginBottom: categoryPickerOpen ? 6 : 14,
-                        background:'var(--card2)', border:'1px solid var(--border)',
-                        color: filterCategory ? 'var(--text)' : 'var(--text2)',
-                      }}
-                    >
-                      <span style={{ display:'flex', alignItems:'center', gap:6, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
-                        {filterCategory || t('inventory.filterAllCategories')}
-                      </span>
-                      <span style={{ flexShrink:0, fontSize:10, color:'var(--text2)', transition:'transform 0.15s', transform: categoryPickerOpen ? 'rotate(180deg)' : 'none' }}>▼</span>
-                    </button>
-                    {categoryPickerOpen && (
-                      <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:6, marginBottom:14 }}>
-                        <button
-                          onClick={() => { setFilterCategory(''); setCategoryPickerOpen(false) }}
-                          aria-pressed={filterCategory === ''}
-                          className="btn-no-anim"
-                          style={{
-                            padding:'7px 8px', borderRadius:8, fontSize:11.5, fontWeight:700, textAlign:'left',
-                            overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap',
-                            background: filterCategory === '' ? 'var(--accent)' : 'var(--card2)',
-                            color: filterCategory === '' ? '#fff' : 'var(--text2)',
-                            border: `1px solid ${filterCategory === '' ? 'var(--accent)' : 'var(--border)'}`,
-                          }}
-                        >
-                          {t('inventory.filterAllCategories')}
-                        </button>
-                        {CATEGORIES.map(c => (
-                          <button
-                            key={c}
-                            onClick={() => { setFilterCategory(fc => fc === c ? '' : c); setCategoryPickerOpen(false) }}
-                            aria-pressed={filterCategory === c}
-                            className="btn-no-anim"
-                            style={{
-                              padding:'7px 8px', borderRadius:8, fontSize:11.5, fontWeight:700,
-                              overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap',
-                              background: filterCategory === c ? 'var(--accent)' : 'var(--card2)',
-                              color: filterCategory === c ? '#fff' : 'var(--text2)',
-                              border: `1px solid ${filterCategory === c ? 'var(--accent)' : 'var(--border)'}`,
-                            }}
-                          >
-                            {c}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    {/* Campo compatto che si espande al tap (come il DateField): di default il pannello resta basso,
+                        la griglia con le categorie si vede solo quando serve; dentro, ricerca da tastiera. */}
+                    <CategoryFilterPicker
+                      value={filterCategory}
+                      onChange={c => setFilterCategory(fc => c === '' || fc === c ? '' : c)}
+                      categories={CATEGORIES}
+                      allLabel={t('inventory.filterAllCategories')}
+                      placeholder={t('inventory.categorySearchPlaceholder')}
+                      noResultsLabel={t('inventory.categoryNoResults')}
+                    />
                   </div>
 
                   <div style={cascade(2)}>
@@ -1092,6 +1046,7 @@ export default function Inventory() {
                   value={form.category}
                   onChange={category => setForm({...form, category})}
                   ariaLabel={t('inventory.categoryLabel')}
+                  searchable searchPlaceholder={t('inventory.categorySearchPlaceholder')} noResultsLabel={t('inventory.categoryNoResults')}
                   options={CATEGORIES.map(c => ({ value:c, label:c, icon:iconOf(c) }))}
                 />
               </div>
@@ -1708,16 +1663,16 @@ export default function Inventory() {
             </div></div>
             <div className="rc-drawer-body rc-dc"><div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12, marginTop:8 }}>
               <button onClick={() => { setShowAddMenu(false); openAdd() }}
-                className="rc-choice" style={{ background:'var(--card2)', border:'2px solid var(--border)', borderRadius:16, padding:'24px 12px', display:'flex', flexDirection:'column', alignItems:'center', gap:10 }}>
-                <span className="rc-choice-icon" style={{ color:'var(--text)' }}><Box size={34} /></span>
+                className="rc-choice rc-choice-fx" style={{ background:'var(--card2)', border:'2px solid var(--border)', borderRadius:16, padding:'24px 12px', display:'flex', flexDirection:'column', alignItems:'center', gap:10 }}>
+                <span className="rc-choice-icon rc-choice-box" style={{ color:'var(--text)' }}><Box size={34} /></span>
                 <span className="rc-choice-text rc-dc">
                   <span className="rc-choice-title" style={{ fontWeight:700, fontSize:15, color:'var(--text)' }}>{t('inventory.newItemOption')}</span>
                   <span className="rc-choice-desc" style={{ fontSize:12, color:'var(--text2)', textAlign:'center', lineHeight:1.4 }}>{t('inventory.newItemOptionDesc')}</span>
                 </span>
               </button>
               <button onClick={() => { setShowAddMenu(false); setKitForm({name:'',location:'',qty:1,category:'Altro',linkedItems:[]}); setKitComponents([]); setKitSearch(''); setKitLinkedSearch(''); setShowKitModal(true) }}
-                className="rc-choice" style={{ background:'rgba(245,166,35,0.08)', border:'2px solid rgba(245,166,35,0.3)', borderRadius:16, padding:'24px 12px', display:'flex', flexDirection:'column', alignItems:'center', gap:10 }}>
-                <span className="rc-choice-icon" style={{ color:'var(--accent2)' }}><Kit size={34} /></span>
+                className="rc-choice rc-choice-fx" style={{ background:'rgba(245,166,35,0.08)', border:'2px solid rgba(245,166,35,0.3)', borderRadius:16, padding:'24px 12px', display:'flex', flexDirection:'column', alignItems:'center', gap:10 }}>
+                <span className="rc-choice-icon rc-choice-kit" style={{ color:'var(--accent2)' }}><Kit size={34} /></span>
                 <span className="rc-choice-text rc-dc">
                   <span className="rc-choice-title" style={{ fontWeight:700, fontSize:15, color:'var(--accent2)' }}>{t('inventory.newKitOption')}</span>
                   <span className="rc-choice-desc" style={{ fontSize:12, color:'var(--text2)', textAlign:'center', lineHeight:1.4 }}>{t('inventory.newKitOptionDesc')}</span>
@@ -1876,6 +1831,7 @@ function KitSheet({ mode, drag, t, items, selfId, form, setForm, components, set
                 <div className="form-group" style={{ margin:0 }}>
                   <label>{t('inventory.categoryLabel')}</label>
                   <Picker value={form.category || 'Altro'} onChange={category => setForm({ ...form, category })} ariaLabel={t('inventory.categoryLabel')}
+                    searchable searchPlaceholder={t('inventory.categorySearchPlaceholder')} noResultsLabel={t('inventory.categoryNoResults')}
                     options={KIT_CATEGORIES.map(c => ({ value:c, label:c, icon:iconOf(c) }))} />
                 </div>
                 <div className="form-group" style={{ margin:0 }}>
